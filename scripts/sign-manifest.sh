@@ -57,11 +57,17 @@ for k in keys/"$CHANNEL"-*.pub; do
   n=${k#keys/"$CHANNEL"-}
   n=${n%.pub}
   case "$n" in ''|*[!0-9]*) die "$k is not named keys/$CHANNEL-<number>.pub" ;; esac
+  case "$n" in 0*) die "$k must use a positive key number without leading zeros" ;; esac
   FOUND="$FOUND$n"$'\n'
 done
 NUMBERS=()
 while read -r n; do [ -z "$n" ] || NUMBERS+=("$n"); done < <(printf '%s' "$FOUND" | sort -n)
 [ ${#NUMBERS[@]} -gt 0 ] || die "no keys/$CHANNEL-*.pub: commit the channel's public key first"
+python3 - "${NUMBERS[@]}" <<'PY' || die "channel key numbers must be consecutive; no signature was requested"
+import sys
+numbers = [int(number) for number in sys.argv[1:]]
+sys.exit(0 if all(right == left + 1 for left, right in zip(numbers, numbers[1:])) else 1)
+PY
 # One entry per key pair a client can carry: "a b", or "a" for a single key.
 SLOTS=("${NUMBERS[0]}")
 if [ ${#NUMBERS[@]} -gt 1 ]; then

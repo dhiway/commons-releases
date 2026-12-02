@@ -22,8 +22,8 @@
 # paths are remapped (--remap-path-prefix) so the binary does not embed --out,
 # the Cargo home or the toolchain's directory; the script fails if the binary
 # still names --out or $HOME. Whether the binary itself is bit-for-bit reproducible
-# across hosts has not been tested. Nothing is signed here: SHA256SUMS and the
-# manifest are signed on the owner's machine (docs/signing.md).
+# across hosts has not been tested. Nothing is signed here: only the manifest
+# is signed, by the owner for stable or protected CI for dev/beta (docs/signing.md).
 #
 # It refuses to run when the release profile is weakened: the workspace's
 # [profile.release] must set lto = true, codegen-units = 1 and strip = true,
@@ -47,29 +47,12 @@
 # :121-126 and sets it inside its own command at :132. What this script adds is
 # the failure when the warning appears anyway.
 #
-# Scope, as of 2026-11-26:
-# - It has produced one aarch64-apple-darwin archive, on the owner's Mac, from
-#   commons-cli 667ba2b (an unreviewed head; a proof, not a release).
-#   docs/building.md lists the runs, including the two that failed.
-# - The linux-musl branch is written but has never run: it needs an x86_64
-#   Linux host with `rustup target add x86_64-unknown-linux-musl` and
-#   `musl-gcc` (the musl-tools package), because `ring` compiles C.
-# - The AWS builder cannot run this script or build a musl target. It runs
-#   only fixed cargo commands, so the most it can prove is that the release
-#   build compiles there, for the host target x86_64-unknown-linux-gnu
-#   (glibc), with no archive:
-#
-#     python3.13 commons-services/deploy/aws/builder/builder.py run \
-#       --task <task id> --owner <agent> --repo <commons-cli worktree> \
-#       --commit <sha> --cargo "build --release -p cmns --bin cmns" \
-#       --log-dir <new empty dir> --cargo-home <new empty dir> --fetch --wait 1500
-#
-#   Prerequisite: the commit must pin commons-node-client at its https://
-#   URL. The builder never fetches on the instance. --fetch runs
-#   `cargo fetch --locked` on the caller's machine and ships that Cargo home.
-#   The builder adds --locked --offline itself, and check_credential_free
-#   refuses a Cargo home whose git/db/*/config names a URL with a user part,
-#   which an ssh://git@ pin leaves behind. docs/building.md has the details.
+# Proof status, 2026-12-02: historical CLI 667ba2b produced a darwin arm64
+# archive and an AWS x86_64 musl archive (T320.64). These are script proofs,
+# not release candidates or cross-host reproducibility evidence. The AWS
+# release phase runs this script with credential-free pre-fetched dependencies.
+# Native qualification and exact queue commands: docs/beta-qualification.md.
+# Paired-node packaging and final dependency SHAs remain pending.
 set -euo pipefail
 
 die() { echo "build-cmns: $*" >&2; exit 1; }
@@ -108,7 +91,7 @@ for t in "${TARGETS[@]}"; do
 done
 
 # The release profile must be the optimised one (owner ruling 2026-11-20).
-for v in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS $(env | sed -n 's/^\(CARGO_PROFILE_RELEASE_[A-Z_]*\)=.*/\1/p'); do
+for v in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_INCREMENTAL $(env | sed -n 's/^\(CARGO_PROFILE_RELEASE_[A-Z_]*\)=.*/\1/p'); do
   [ -z "${!v:-}" ] || die "$v is set; it would change the release build"
 done
 

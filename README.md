@@ -2,8 +2,9 @@
 
 This repository is where Commons publishes its downloadable builds: the node
 (`cmn`, with `cmn-http`), the command-line tool `cmns` and the App. It holds no
-source code. It holds, per channel, a signed manifest that says which builds
-exist and how to check them; the builds themselves are release assets.
+product source code. It holds release tooling and, per channel, a signed
+manifest that says which builds exist and how to check them; the builds
+themselves are release assets.
 
 Clients (`cmns update`, later the App) fetch a channel's manifest, verify it
 with the public keys they carry, and only then download anything. The
@@ -22,6 +23,8 @@ and it never uses the network.
 | `verifier/` | `commons-release-verify`: the offline verifier, a Rust library and command. |
 | `scripts/build-cmns.sh` | The release build of `cmns` archives ([docs/building.md](docs/building.md)). |
 | `scripts/check-release-profile.py`, `scripts/check-stripped.sh` | The release-profile and stripped-binary checks `build-cmns.sh` runs. |
+| `scripts/check-cmns-artifacts.py` | Native archive qualification: metadata, checksums, architecture, static Linux linkage, stripping and binary version. |
+| `scripts/test_artifact_checks.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact regressions and an offline manifest exercise with temporary TEST keys. |
 | `scripts/sign-manifest.sh` | Signs a channel's manifest and verifies the result. |
 
 No channel directory exists yet: nothing has been released.
@@ -36,23 +39,22 @@ Every release on every channel is built with the optimised release profile
 (`lto`, one codegen unit, stripped); the manifest records it in each set's
 `build_profile`, and the verifier rejects a set whose profile is not exactly
 the one `scripts/build-cmns.sh` records after checking the whole profile.
-Assets are built on the AWS builders, reproducibly, and the manifest that
-lists them is signed on the owner's machine. Building the macOS
+Archives use deterministic metadata; binary reproducibility across hosts is
+not yet proved. Linux assets are built on the AWS builders. The owner signs
+stable manifests with a hardware key; dev and beta have an approval-gated CI
+signing workflow. Building the macOS
 assets needs a macOS host, which the Linux builders are not.
 
-Where that stands today (2026-11-26): `build-cmns.sh` has run only on the
-owner's Mac, for `aarch64-apple-darwin`. It has produced one kept archive:
-stripped, with no build-host paths. That archive came from commons-cli
-`667ba2b`, an **unreviewed** work-branch head, so it proves the script and is
-not a release. Its `BUILD-INFO.json` says so. Two earlier attempts were
-refused or discarded. At `6e94254` cargo could not strip the binary, and the
-script refused it. A first `667ba2b` archive was stripped, but it named the
-build host's home directory in standard-library paths, which the script now
-remaps and checks for. On the AWS builder, the release build of `cmns`
-compiles offline from the same commit. But the builder cannot run this
-script, makes no archive, and builds a glibc binary, not the musl one.
-[docs/building.md](docs/building.md) says what has run where and what the
-builder still lacks.
+Recorded proof status (2026-12-02): `build-cmns.sh` produced an arm64 macOS
+archive from commons-cli `667ba2b`, then an x86_64 Linux musl archive through
+the AWS builder's release phase (T320.64, 2026-11-26/27). Both are proof
+builds from that historical head, not release candidates. The Linux archive
+was checked for stripping and static linkage and its binary ran on Linux.
+The dev CI signing proof (T320.68) verified a throwaway manifest, with
+`assets-checked 0 of 2`; it proves signing, not real asset qualification.
+No paired node archive is produced here yet. Final component SHAs and
+matching versions, paired-node packaging, and qualification of the resulting
+candidate artifacts remain release gates. See [docs/building.md](docs/building.md).
 
 ## The set rule
 

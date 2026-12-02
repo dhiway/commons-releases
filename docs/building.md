@@ -24,10 +24,11 @@ It signs nothing. The signer checks `SHA256SUMS` and signs the manifest
   `profile.release` in any Cargo config file cargo would read: `.cargo/config.toml`
   or `.cargo/config` in the tree and each of its parents, and `config.toml`
   or `config` in the Cargo home. The script itself refuses any
-  `CARGO_PROFILE_RELEASE_*`, `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the
+  `CARGO_PROFILE_RELEASE_*`, `CARGO_INCREMENTAL`, `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the
   environment. Only after these checks does it record the build profile, as
   the one string the verifier accepts:
   `release: lto=true, codegen-units=1, strip=true`.
+  Explicit `incremental = true` in the release profile is also refused.
 - A binary that is not stripped, judged from the binary itself by
   `scripts/check-stripped.sh`: on a Mac (`otool`, `nm`), no `__DWARF`
   segment, no `__debug_*` section, no debug-map (stab) entry and no local
@@ -203,28 +204,83 @@ committed tree, offline. `$LOGS/cargo-0.log` holds cargo's output and
 `$LOGS/manifest.json` the toolchain and isolation record. If it fails, record
 the exact command and error.
 
-### What the run does not prove
+### What the original cargo-only run did not prove
 
-`run` executes cargo commands only, so it cannot run this script. The run
+The 2026-11-26 cargo-only run did not run this script. That run
 does not produce the release archive:
 
-1. **No script, no archive.** The builder cannot run `build-cmns.sh`, so
-   it makes no `.tar.gz`, no `SHA256SUMS` and no `assets.json`. Its `build`
-   and `collect` subcommands can bring the bare `cmns` binary back, re-hashed.
-2. **No musl.** `--target` is refused, and the only extra toolchain targets
-   it installs are the wasm32 ones. What it builds is the host target,
+1. **No script, no archive.** The cargo-only run did not run `build-cmns.sh`,
+   so it made no `.tar.gz`, `SHA256SUMS` or `assets.json`. The `build`
+   and `collect` subcommands could bring the bare `cmns` binary back, re-hashed.
+2. **No musl in that run.** Cargo-only `--target` was refused, and setup
+   installed only extra wasm32 targets. That run built the host target,
    `x86_64-unknown-linux-gnu`: the glibc binary the owner ruled out in
    favour of musl.
-3. **No macOS.** The builders are Linux. `aarch64-apple-darwin`, and
+3. **No macOS.** Those builders are Linux. `aarch64-apple-darwin`, and
    notarisation of the macOS node binaries, need a macOS host. That host
    could be an EC2 Mac instance or the build Mac on the local network. The
    owner has not ruled which.
 
-For the builder to produce the release archives themselves, it needs:
+The subsequent T320.64 release phase supplied these requirements:
 
 - a `release` phase that runs `scripts/build-cmns.sh --offline` from a
   pinned commit of this repository and collects the files from `--out`;
-- `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` in its
-  allowed toolchain targets, and `musl-tools` in its packages.
+- `x86_64-unknown-linux-musl` in its release-only allowed toolchain targets,
+  and `musl-tools` installed during release setup. Linux arm64 is not covered
+  by that builder proof.
 
-Both changes belong to commons-services, not to this repository.
+Both changes live in commons-services, not in this repository.
+
+### Superseding proof evidence, 2026-11-27
+
+commons-context's `receipts/t320-64.json` records services
+`2aa98f06e42b4fb1d10112bd59019285181ed423`, release tools
+`b9e955461012e26fb34c25be27cbc70cb0e49727`, and CLI
+`667ba2b9ed7e39b4695455d7852067b85c231438`. Release run
+`20261126T202006Z-f8d35975` returned a 4,857,514-byte
+`cmns-0.1.0-x86_64-unknown-linux-musl.tar.gz` with matching checksums and
+metadata. The reviewer checked no debug sections, symbol table or ELF
+interpreter. Run `20261127T032306Z-9607007b` executed that unchanged binary
+on Linux and read its version and help; the wrapper intentionally exited 3
+to avoid collection. Neither run qualifies a new beta or paired node set.
+
+T320.68 (`receipts/t320-68.json`) subsequently proved the protected CI dev
+signing workflow at `041864d`. Its placeholder assets were not downloaded
+or verified. Stable hardware signing remains unproved.
+
+## Candidate qualification
+
+Run the following on each artifact's native host after `build-cmns.sh`:
+
+```sh
+python3 scripts/check-cmns-artifacts.py --out "$OUT" --version "$VERSION" \
+  --commit "$CLI_SHA" --target "$TARGET"
+```
+
+The check requires the exported `src/Cargo.toml` and original
+`target/<target>/release/cmns` in `OUT`. It checks the archive's exact regular
+members, modes, ownership, fixed gzip metadata, consistent entry timestamps,
+BUILD-INFO component/version/commit/platform/profile, assets.json and
+SHA256SUMS against actual bytes, binary identity, architecture, stripping,
+and the binary's reported version. On Linux it also refuses an interpreter
+or a needed shared library. Run it only on trusted builder output: it runs
+the binary. The metadata records build provenance; this does not prove an
+embedded CLI commit or that two independent builds have identical bytes.
+
+Cheap regressions compile one tiny C fixture, never Rust:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p test_artifact_checks.py -v
+python3 scripts/test-manifest-dry-run.py --verifier "$VERIFY"
+```
+
+The second command requires an already built verifier. It copies the signing
+script into a temporary repository, generates disposable TEST keys, uses
+local placeholder bytes for every asset in the beta example, and checks
+rotation, gap rejection, tampered manifests/assets, missing assets, sequence
+and version pairing using the existing verifier. It removes its temporary
+keys and manifest on exit. It proves verifier behavior, not a signed beta
+candidate. It never uses the repository's public keys or production keys.
+
+Exact build/qualification queue recipes and the paired-node packaging
+proposal are in [beta-qualification.md](beta-qualification.md).

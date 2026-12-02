@@ -187,7 +187,11 @@ Clients built today carry both.
   signature once per pair, so it accepts a signature only if every client
   still served would. With three files that is key 2 alone; signing with key
   3 too early, or with key 1 too late, is refused and the signature removed.
-  A file in `keys/` not named `<channel>-<number>.pub` is refused.
+  Matching `keys/<channel>-*.pub` files must use positive numbers without
+  leading zeros. Gaps are refused before signing, so sorted neighbours
+  cannot stand in for consecutive client generations. The first retained
+  number may be greater than 1 after retiring old keys. Files for other
+  channels are not inspected.
 - **A lost or compromised key.** Sign with the next key at once, and release
   clients that no longer trust the old one. A client that still trusts a
   compromised key stays at risk until it updates: neither `expires` nor

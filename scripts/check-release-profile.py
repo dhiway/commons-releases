@@ -12,7 +12,7 @@ lto = true, codegen-units = 1 and strip = true, and that does not weaken
 anything else cargo would apply:
 
 - opt-level, if set, is 3;
-- debug-assertions and overflow-checks, if set, are false;
+- debug-assertions, overflow-checks and incremental, if set, are false;
 - there is no [profile.release.package.<name>] override, which would let any
   crate, or all of them with "*", be built differently.
 
@@ -72,6 +72,8 @@ def problems(root):
     for key in ("debug-assertions", "overflow-checks"):
         if release.get(key, False) is not False:
             yield f"{where} sets {key} = {show(release[key])}; a release turns it off"
+    if release.get("incremental", False) is not False:
+        yield f"{where} enables incremental compilation; a release turns it off"
     for name in release.get("package", {}):
         yield f"{where} has a per-package override, [profile.release.package.{show(name)}]"
 

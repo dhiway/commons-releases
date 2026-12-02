@@ -24,6 +24,26 @@ fn scripts() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts")
 }
 
+#[test]
+fn cheap_artifact_qualification_regressions() {
+    let (code, out) = run(Command::new("python3")
+        .arg("-m")
+        .arg("unittest")
+        .args(["discover", "-s"])
+        .arg(scripts())
+        .args(["-p", "test_artifact_checks.py", "-v"])
+        .env("PYTHONDONTWRITEBYTECODE", "1"));
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn manifest_dry_run_with_disposable_test_keys() {
+    let (code, out) = run(Command::new("python3")
+        .arg(scripts().join("test-manifest-dry-run.py"))
+        .args(["--verifier", VERIFY_BIN]));
+    assert_eq!(code, 0, "{out}");
+}
+
 fn run(cmd: &mut Command) -> (i32, String) {
     let out: Output = cmd
         .stdin(Stdio::null())
