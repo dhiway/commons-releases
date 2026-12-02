@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -57,7 +58,7 @@ def qualify(out, version, commit, target):
     require(re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]*", version), "unsafe version")
     require(TARGETS.get((platform.system(), platform.machine())) == target,
             "qualification must run on the target's native host")
-    subprocess.run(["python3", str(SCRIPTS / "check-release-profile.py"), str(out / "src")],
+    subprocess.run([sys.executable, str(SCRIPTS / "check-release-profile.py"), str(out / "src")],
                    check=True)
     assets = json.loads((out / "assets.json").read_text())
     require(set(assets) == {target}, "expected exactly the requested platform in assets.json")
@@ -84,6 +85,9 @@ def qualify(out, version, commit, target):
                     "archive ownership/mode/type/extended headers differ")
         require(members[0].mtime == members[1].mtime, "archive timestamps differ")
         info = json.load(bundle.extractfile(members[0]))
+        require(isinstance(info, dict) and set(info) ==
+                {"component", "version", "commit", "target", "build_profile", "rustc"},
+                "candidate BUILD-INFO must contain exactly the six required keys; no note")
         for key, value in {"component": "cmns", "version": version, "commit": commit,
                            "target": target, "build_profile": PROFILE}.items():
             require(info.get(key) == value, f"BUILD-INFO {key} mismatch")

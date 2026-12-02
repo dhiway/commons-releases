@@ -107,11 +107,22 @@ class ManifestDryRun(unittest.TestCase):
         self.assertEqual(result.returncode, 20, result.stdout + result.stderr)
         self.assertIn("asset-sha256", result.stderr)
 
-    def test_missing_asset_fails(self):
+    def test_partial_download_succeeds(self):
         self.signed()
-        next((self.repo / "assets").iterdir()).unlink()
+        assets = list((self.repo / "assets").iterdir())
+        self.assertEqual(len(assets), 6)
+        assets[0].unlink()
         result = self.verify()
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("assets-checked 5 of 6", result.stdout)
+
+    def test_all_assets_absent_refused(self):
+        self.signed()
+        for asset in (self.repo / "assets").iterdir():
+            asset.unlink()
+        result = self.verify()
+        self.assertEqual(result.returncode, 20, result.stdout + result.stderr)
+        self.assertIn("assets-absent", result.stderr)
 
     def test_sequence_floor(self):
         self.signed()

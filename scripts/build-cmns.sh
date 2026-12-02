@@ -28,9 +28,10 @@
 # It refuses to run when the release profile is weakened: the workspace's
 # [profile.release] must set lto = true, codegen-units = 1 and strip = true,
 # must not lower opt-level from 3 or turn on debug-assertions or
-# overflow-checks, and must have no [profile.release.package.*] override; no
-# Cargo config file may set profile.release (scripts/check-release-profile.py);
-# and no CARGO_PROFILE_RELEASE_*, RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS may be
+# overflow-checks or incremental, and must have no [profile.release.package.*] override; no
+# Cargo config file may set profile.release or build.incremental (scripts/check-release-profile.py);
+# and no CARGO_PROFILE_RELEASE_*, CARGO_INCREMENTAL, CARGO_BUILD_INCREMENTAL,
+# RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS may be
 # set. Only then does it record the build profile, as the one string the
 # verifier accepts.
 #
@@ -91,7 +92,7 @@ for t in "${TARGETS[@]}"; do
 done
 
 # The release profile must be the optimised one (owner ruling 2026-11-20).
-for v in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_INCREMENTAL $(env | sed -n 's/^\(CARGO_PROFILE_RELEASE_[A-Z_]*\)=.*/\1/p'); do
+for v in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_INCREMENTAL CARGO_BUILD_INCREMENTAL $(env | sed -n 's/^\(CARGO_PROFILE_RELEASE_[A-Z_]*\)=.*/\1/p'); do
   [ -z "${!v:-}" ] || die "$v is set; it would change the release build"
 done
 

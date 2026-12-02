@@ -8,7 +8,9 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -100,6 +102,15 @@ class ArtifactChecks(unittest.TestCase):
         self.assertEqual(before, (self.out / self.name).read_bytes())
         self.qualify()
 
+    def test_profile_check_reuses_current_interpreter(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        python = tools / "python3"
+        python.write_text("#!/bin/sh\nexit 77\n")
+        python.chmod(0o755)
+        with patch.dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"]):
+            self.qualify()
+
     def test_metadata_mutations(self):
         for field, value in (("file", "wrong.tar.gz"), ("sha256", "0" * 64), ("size", 1)):
             with self.subTest(field=field):
@@ -158,6 +169,49 @@ class ArtifactChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected"):
             self.qualify()
 
+    def test_valid_header_wrong_cpu(self):
+        for target, magic, offset, encoding, cpu, message in (
+            ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe", 4, "<III",
+             (0x1000007, 0, 2), "arm64 Mach-O executable"),
+            ("x86_64-unknown-linux-musl", b"\x7fELF\x02\x01", 16, "<HH",
+             (2, 183), "x86_64 ELF executable"),
+        ):
+            with self.subTest(target=target):
+                header = bytearray(32)
+                header[:len(magic)] = magic
+                struct.pack_into(encoding, header, offset, *cpu)
+                self.binary.write_bytes(header)
+                with self.assertRaisesRegex(ValueError, message):
+                    artifacts.check_binary(self.binary, target, VERSION)
+
+    def test_dynamic_elf_refused(self):
+        header = bytearray(32)
+        header[:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<HH", header, 16, 3, 62)
+        self.binary.write_bytes(header)
+        for outputs, marker in ((["INTERP"], "INTERP"), (["", "(NEEDED)"], "NEEDED")):
+            with self.subTest(marker=marker):
+                with patch.object(artifacts.subprocess, "check_output", side_effect=outputs):
+                    with self.assertRaisesRegex(ValueError, "dynamic dependency.*" + marker):
+                        artifacts.check_binary(self.binary, "x86_64-unknown-linux-musl", VERSION)
+
+    @unittest.skipUnless(artifacts.platform.system() == "Linux", "native Linux ELF fixture")
+    def test_native_dynamic_elf_refused(self):
+        source = self.root / "dynamic.c"
+        source.write_text('#include <stdio.h>\nint main(void) { puts("TEST"); return 0; }\n')
+        subprocess.run(["cc", str(source), "-o", str(self.binary)], check=True)
+        with self.assertRaisesRegex(ValueError, "dynamic dependency: INTERP"):
+            artifacts.check_binary(self.binary, "x86_64-unknown-linux-musl", VERSION)
+
+    def test_candidate_refuses_note_and_unknown_keys(self):
+        for key in ("note", "unknown"):
+            with self.subTest(key=key):
+                self.info[key] = "TEST proof only"
+                self.pack()
+                with self.assertRaisesRegex(ValueError, "exactly the six required keys; no note"):
+                    self.qualify()
+                del self.info[key]
+
     def test_binary_version_mismatch(self):
         self.binary.chmod(0o755)
         with self.assertRaisesRegex(ValueError, "binary version"):
@@ -173,12 +227,36 @@ class ArtifactChecks(unittest.TestCase):
             self.qualify()
 
     def test_profile_weakening(self):
-        for extra in ("incremental = true\n", "opt-level = 0\n", "debug-assertions = true\n",
-                      "overflow-checks = true\n", '[profile.release.package."*"]\nopt-level = 0\n'):
+        for extra, refusal in (("incremental = true\n", "enables incremental compilation"),
+                               ("opt-level = 0\n", "sets opt-level = 0"),
+                               ("debug-assertions = true\n", "sets debug-assertions = true"),
+                               ("overflow-checks = true\n", "sets overflow-checks = true"),
+                               ('[profile.release.package."*"]\nopt-level = 0\n',
+                                "has a per-package override")):
             with self.subTest(extra=extra):
                 (self.out / "src/Cargo.toml").write_text(PROFILE + extra)
-                with self.assertRaises(subprocess.CalledProcessError):
-                    self.qualify()
+                result = subprocess.run([sys.executable, str(SCRIPTS / "check-cmns-artifacts.py"),
+                                         "--out", str(self.out), "--version", VERSION,
+                                         "--commit", COMMIT, "--target", self.target],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(refusal, result.stderr)
+
+    def test_config_incremental_override_refused(self):
+        for location in (self.out / "src/.cargo", Path(os.environ["CARGO_HOME"])):
+            location.mkdir(exist_ok=True)
+            for name in ("config", "config.toml"):
+                config = location / name
+                for value in ("true", "false"):
+                    with self.subTest(config=config, value=value):
+                        config.write_text(f"[build]\nincremental = {value}\n")
+                        result = subprocess.run([sys.executable,
+                                                 str(SCRIPTS / "check-release-profile.py"),
+                                                 str(self.out / "src")],
+                                                capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(f"{config} sets build.incremental", result.stderr)
+                config.unlink()
 
     def test_builder_profile_matches_verifier(self):
         repository = SCRIPTS.parent
@@ -188,11 +266,12 @@ class ArtifactChecks(unittest.TestCase):
                       (repository / "verifier/src/manifest.rs").read_text())
 
     def test_environment_guard_before_build(self):
-        for variable in ("CARGO_INCREMENTAL", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "RUSTFLAGS",
+        for variable in ("CARGO_INCREMENTAL", "CARGO_BUILD_INCREMENTAL", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "RUSTFLAGS",
                          "CARGO_ENCODED_RUSTFLAGS"):
             with self.subTest(variable=variable):
                 environment = {key: value for key, value in os.environ.items()
-                               if key not in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL")
+                               if key not in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL",
+                                              "CARGO_BUILD_INCREMENTAL")
                                and not key.startswith("CARGO_PROFILE_RELEASE_")}
                 environment[variable] = "1"
                 result = subprocess.run(["bash", str(SCRIPTS / "build-cmns.sh"), "--src",

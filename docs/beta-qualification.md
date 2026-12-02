@@ -7,12 +7,18 @@ here publishes anything or uses production signing keys.
 
 Use Python 3.11+, the repository's stock Rust 1.99.0 toolchain, and the
 reviewed releases commit containing these checks. Clear RUSTFLAGS,
-CARGO_ENCODED_RUSTFLAGS, CARGO_INCREMENTAL and every CARGO_PROFILE_RELEASE_*
+CARGO_ENCODED_RUSTFLAGS, CARGO_INCREMENTAL, CARGO_BUILD_INCREMENTAL and every CARGO_PROFILE_RELEASE_*
 override before building; the build script refuses them. Use a Cargo home
 whose dependencies were fetched through credential-free HTTPS URLs. The
 exported source and original binary must remain available for qualification.
 
-## Native build and qualification
+## Note-free native candidate build and qualification
+
+The candidate recipes deliberately omit `--note`. Candidate qualification
+requires exactly the six BUILD-INFO keys emitted by a note-free build:
+component, version, commit, target, build_profile and rustc. It refuses notes
+and unknown keys. A proof archive with a note cannot qualify as a candidate;
+a note-free rebuild has a different archive hash and needs its own qualification.
 
 Set these variables on each native worker; use fresh output directories:
 
@@ -26,12 +32,15 @@ cd "$RELEASES"
 test "$(git -C "$CLI" rev-parse "$CLI_SHA^{commit}")" = "$CLI_SHA"
 ```
 
-On a darwin arm64 host with the pinned toolchain and dependencies cached:
+On a darwin arm64 host with the pinned toolchain and dependencies cached,
+install Apple's Command Line Tools first (`cc`, `strip`, `otool`, `nm`).
+Both hosts need Git, Bash, tar and the usual POSIX shell utilities, with
+Python 3.11+ selected as `python3` on PATH:
 
 ```sh
 TARGET=aarch64-apple-darwin
 bash scripts/build-cmns.sh --src "$CLI" --commit "$CLI_SHA" --out "$OUT" \
-  --target "$TARGET" --offline --note "beta qualification proof; not a release"
+  --target "$TARGET" --offline
 python3 scripts/check-cmns-artifacts.py --out "$OUT" --version "$VERSION" \
   --commit "$CLI_SHA" --target "$TARGET"
 ```
@@ -43,7 +52,7 @@ On a Linux x86_64 worker, setup must already have installed `musl-tools`,
 ```sh
 TARGET=x86_64-unknown-linux-musl
 bash scripts/build-cmns.sh --src "$CLI" --commit "$CLI_SHA" --out "$OUT" \
-  --target "$TARGET" --offline --note "beta qualification proof; not a release"
+  --target "$TARGET" --offline
 python3 scripts/check-cmns-artifacts.py --out "$OUT" --version "$VERSION" \
   --commit "$CLI_SHA" --target "$TARGET"
 ```
@@ -61,7 +70,8 @@ requires two independently built and qualified candidates.
 
 ## Coordinator AWS builder queue
 
-The existing services builder supports the T320.64 Linux release phase:
+The existing services builder supports the T320.64 Linux release phase.
+This recipe intentionally produces a labelled proof, not a candidate:
 
 ```sh
 B=/absolute/path/to/reviewed/commons-services/deploy/aws/builder/builder.py
@@ -83,7 +93,19 @@ prove candidate qualification. Run the native commands above on an approved
 worker retaining OUT; adding a remote post-build qualification hook requires
 a separate services change. There is no new pipeline in this repository.
 
-Queue the verifier regression suite separately against RELEASES_SHA:
+Queue the verifier gates separately against RELEASES_SHA. The worker needs
+Rust 1.99.0 with rustfmt and clippy, Python 3.11+, OpenSSH (`ssh-keygen`),
+Git, Bash, `cc`, `strip` and `readelf` (build-essential and binutils on
+Ubuntu). Cache the locked Rust dependencies before the offline gates.
+Run these exact commands in the releases checkout on that worker:
+
+```sh
+cargo +1.99.0 fmt --all -- --check
+cargo +1.99.0 clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo +1.99.0 test --workspace --all-targets --locked --offline --no-fail-fast
+```
+
+For the existing builder's cargo command interface, queue the full suite as:
 
 ```sh
 python3 "$B" run --task T320.111 --owner t320-111-lane \
@@ -97,7 +119,9 @@ The builder adds `--locked --offline`; do not add them to `--cargo`.
 The script tests invoke both Python suites, including the real existing
 verifier through `CARGO_BIN_EXE_commons-release-verify`. The C fixture on
 Linux needs the system static C library (build-essential/libc development
-files); it tests ELF/static-link/strip checks, not a Rust musl build.
+files); it tests ELF/static-link/strip checks and rejects a dynamically linked
+C fixture, not a Rust musl build. On macOS the dynamic ELF refusal branches
+use synthetic headers and mocked readelf output; native Linux coverage stays pending.
 Preserve raw logs and report every failed or ignored test.
 
 On any approved native worker where the verifier is already built:
@@ -111,7 +135,10 @@ VERIFY must be a trusted executable built from RELEASES_SHA; no script falls
 back to compiling it. All signatures in this exercise use newly generated
 disposable TEST keys in a temporary repository; all six example asset slots
 receive local TEST bytes. This is not a candidate manifest generator or
-release signature. Real signing stays outside this qualification queue.
+release signature. It checks partial-download success (`assets-checked 5 of 6`)
+and all-absent refusal (`assets-absent`), preserving the verifier's partial
+download behavior. Candidate qualification separately requires its complete
+local cmns output. Real signing stays outside this qualification queue.
 
 ## Paired-node packaging proposal: decision required
 

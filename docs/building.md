@@ -21,10 +21,11 @@ It signs nothing. The signer checks `SHA256SUMS` and signs the manifest
   `codegen-units = 1` and `strip = true`; that sets `opt-level` to anything
   but 3, or turns on `debug-assertions` or `overflow-checks`; or that has any
   `[profile.release.package.<name>]` override. It also refuses a
-  `profile.release` in any Cargo config file cargo would read: `.cargo/config.toml`
+  `profile.release` or `build.incremental` in any Cargo config file cargo would read: `.cargo/config.toml`
   or `.cargo/config` in the tree and each of its parents, and `config.toml`
   or `config` in the Cargo home. The script itself refuses any
-  `CARGO_PROFILE_RELEASE_*`, `CARGO_INCREMENTAL`, `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the
+  `CARGO_PROFILE_RELEASE_*`, `CARGO_INCREMENTAL`, `CARGO_BUILD_INCREMENTAL`,
+  `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the
   environment. Only after these checks does it record the build profile, as
   the one string the verifier accepts:
   `release: lto=true, codegen-units=1, strip=true`.
@@ -277,7 +278,8 @@ python3 scripts/test-manifest-dry-run.py --verifier "$VERIFY"
 The second command requires an already built verifier. It copies the signing
 script into a temporary repository, generates disposable TEST keys, uses
 local placeholder bytes for every asset in the beta example, and checks
-rotation, gap rejection, tampered manifests/assets, missing assets, sequence
+rotation, gap rejection, tampered manifests/assets, partial-download success
+with the checked count, all-absent refusal, sequence
 and version pairing using the existing verifier. It removes its temporary
 keys and manifest on exit. It proves verifier behavior, not a signed beta
 candidate. It never uses the repository's public keys or production keys.

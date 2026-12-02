@@ -5,10 +5,12 @@
 //! - `check-stripped.sh` reads the binary, not cargo's output;
 //! - `sign-manifest.sh` handles a key rotation's three key files, refuses a
 //!   sequence that was not raised and accepts relative paths.
+//! - Python suites qualify native artifact fixtures and exercise the existing
+//!   verifier with disposable TEST keys and full, partial and absent assets.
 //!
 //! They need `python3` (3.11 or later), `git`, `ssh-keygen`, `cc` and `strip`,
 //! and on a Mac `otool` and `nm`, on Linux `readelf`. A missing tool fails a
-//! test; nothing is skipped.
+//! test; native Linux fixture coverage runs only on Linux.
 
 mod common;
 

@@ -16,7 +16,7 @@ anything else cargo would apply:
 - there is no [profile.release.package.<name>] override, which would let any
   crate, or all of them with "*", be built differently.
 
-No Cargo config file that cargo would read from DIR may set anything under
+No Cargo config file that cargo would read from DIR may set build.incremental or anything under
 profile.release: .cargo/config.toml or .cargo/config in DIR and in each of
 its parents, and config.toml or config in the Cargo home ($CARGO_HOME, or
 ~/.cargo). Cargo merges those over Cargo.toml, so a profile there would
@@ -81,8 +81,13 @@ def problems(root):
     configs = [d / ".cargo" / n for d in (root, *root.parents) for n in ("config.toml", "config")]
     configs += [cargo_home / "config.toml", cargo_home / "config"]
     for path in configs:
-        if path.is_file() and "release" in load(path).get("profile", {}):
+        if not path.is_file():
+            continue
+        config = load(path)
+        if "release" in config.get("profile", {}):
             yield f"{path} sets profile.release; cargo would apply it over Cargo.toml"
+        if "incremental" in config.get("build", {}):
+            yield f"{path} sets build.incremental; a release forbids this override"
 
 
 def main():
