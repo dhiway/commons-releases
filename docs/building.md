@@ -203,6 +203,11 @@ directory, which `--fetch` fills with the `https://` form only.
 
 ### The proof run
 
+(Historical: this is the command of the 2026-11-26 run, which built `cmns`
+from a `commons-cli` tree. `cmns` now lives in `commons-node`, so the same
+run would pass a `commons-node` clone as `--repo`, with no `https://` pin
+needed for `commons-node-client`. That form has not been run on the builder.)
+
 With `<the builder's AWS profile>` (the `PROFILE` that builder.py names)
 valid (`aws sts get-caller-identity` names `<the builder's IAM identity>`):
 
