@@ -13,8 +13,10 @@ their steps through `scripts/release-build-lib.sh` and pack with
 - `assets.json`, each archive's file name, SHA-256 and size, which is what the
   manifest's `assets` entries need.
 
-It signs nothing. The signer checks `SHA256SUMS` and signs the manifest
-([signing.md](signing.md)).
+It signs nothing. On a Mac, `scripts/notarize-macos.sh` then signs the
+binaries with the Developer ID identity, has Apple notarise them and repacks
+([below](#signing-and-notarising-the-macos-binaries)). The manifest signer
+checks `SHA256SUMS` and signs the manifest ([signing.md](signing.md)).
 
 ## What it refuses
 
@@ -399,3 +401,136 @@ On the primary Mac, with the stock 1.99.0 toolchain, `CARGO_BUILD_JOBS=4`,
   `--allow-note` it refused the note, as it must.
 
 Nothing was signed or published, and the archive was not kept as a release.
+
+## Signing and notarising the macOS binaries
+
+Owner ruling, 2026-12-03: all three macOS binaries, `cmns`, `cmn` and
+`cmn-http`, are notarised. `scripts/notarize-macos.sh` does it, as a step
+after the build: signing changes a binary's bytes, so every hash is taken
+after it, and the build scripts, which pack inside the build, sign nothing.
+It takes the `--out` folder of `build-cmns.sh` or `build-node.sh` for
+`aarch64-apple-darwin` as the build left it, and:
+
+1. refuses a host that is not a Mac, any other target, a folder that already
+   holds `NOTARIZATION.json`, and output that the artifact check does not
+   qualify (a missing or unexpected member or binary, an archive whose
+   binaries are not those in `target/`, and for a release a `BUILD-INFO.json`
+   note);
+2. signs a copy of each binary with
+   `codesign --force --options runtime --timestamp --identifier <name> --sign <identity>`,
+   with `scripts/entitlements/cmn-http.plist` for `cmn-http` only;
+3. verifies each signature strictly, and refuses one without the hardened
+   runtime, an ad-hoc one, one that is not a Developer ID Application
+   signature with a team identifier and a secure timestamp, and binaries of
+   two teams;
+4. zips them with `ditto`, runs `xcrun notarytool submit <zip>
+   --keychain-profile <profile> --wait`, keeps notarytool's answer
+   (`notarytool-submit-<time>.json`) and Apple's log (`notarytool log`,
+   `notarytool-log-<id>.json`) in `--out`, and refuses any status but
+   `Accepted` and a log whose ticket does not list each binary's
+   code-directory hash. Until then nothing in `--out` has changed;
+5. puts the signed binaries in `target/<target>/release/`, repacks the
+   archive with `pack-release.py repack` (the same members, order, modes,
+   owners and date; repacking unchanged binaries gives the same bytes),
+   rewrites `SHA256SUMS` and `assets.json`, and writes `NOTARIZATION.json`;
+6. runs the artifact check again, which now checks the signatures as well.
+
+A bare Mach-O binary cannot be stapled, so nothing is stapled: when a
+downloaded binary first runs, Gatekeeper asks Apple online for its ticket.
+`NOTARIZATION.json` records `notarized`, the archive and its SHA-256, the
+submission id and status, the team, Apple's log file and each binary's
+code-directory hash and SHA-256. The manifest's optional `notarized` field
+(on the `cmns` and `node` components, [manifest.md](manifest.md)) is set to
+`true` only from a `NOTARIZATION.json` that says `"notarized": true` for the
+archive the manifest lists; `assets.json` and `BUILD-INFO.json` keep their
+shapes.
+
+### The entitlement `cmn-http` needs
+
+`cmn-http` runs capability guests with wasmtime, which compiles each into
+anonymous memory and then makes it executable, without `MAP_JIT`. Under the
+hardened runtime macOS kills the process the first time it runs such a page.
+Run on 2026-12-03 with copies of T320.123's `cmn-http` 0.9.49, signed ad hoc
+(`codesign --force -o runtime -s -`), with `cmn-http dev check` on two
+capability releases (the sidecar's `tests/fixtures/planner/release`, whose
+hooks the checker only loads, and `commons-capabilities`'
+`releases/opensanctions/2.0.0`, whose `view`, `search` and `mcp` hooks it
+runs on the sample):
+
+| Signature | planner (loaded) | opensanctions (run) |
+|---|---|---|
+| the linker's ad-hoc signature, no hardened runtime | passes | passes |
+| hardened runtime, no entitlement | passes | exit 137, three runs |
+| hardened runtime, `com.apple.security.cs.allow-jit` | passes | exit 137 |
+| hardened runtime, `com.apple.security.cs.allow-unsigned-executable-memory` | passes | passes |
+
+The crash report of each exit 137 reads `SIGKILL (Code Signature Invalid)`,
+termination namespace `CODESIGNING`, indicator `Invalid Page`, at an address
+in an anonymous `r-x` region. So `cmn-http` is signed with
+`allow-unsigned-executable-memory` and nothing else, and `cmn` and `cmns`
+(which do not link wasmtime) with no entitlement; `cmn --version` and
+`cmn --help` run under the hardened runtime. Not proved: that no other path
+of `cmn` or `cmns` needs an entitlement, and the same under a Developer ID
+signature, which the first real run should repeat with
+`cmn-http dev check` on the opensanctions release.
+
+### Once: the identity and the notary credentials
+
+The Developer ID Application identity must be in the login keychain:
+`security find-identity -v -p codesigning` lists it as
+`Developer ID Application: <name> (<team id>)`. The owner stores the notary
+credentials once, in the keychain, under a profile name; nothing here reads,
+stores or asks for them:
+
+```sh
+xcrun notarytool store-credentials <profile> --apple-id <Apple ID> \
+  --team-id <team id> --password <app-specific password>
+```
+
+The password is an app-specific password from the Apple ID's account page.
+Leave out `--password` and notarytool asks for it instead, which keeps it out
+of the shell's history.
+
+### Each release
+
+```sh
+scripts/build-node.sh --src ../commons-node --commit <sha> --out dist/node-<sha>
+scripts/notarize-macos.sh --out dist/node-<sha> --component node \
+  --identity "Developer ID Application: <name> (<team id>)" --keychain-profile <profile>
+python3 scripts/check-node-artifacts.py --out dist/node-<sha> --version <version> \
+  --commit <sha> --target aarch64-apple-darwin --team-id <team id>
+
+scripts/build-cmns.sh --src ../commons-node --commit <sha> --out dist/cmns-<sha>
+scripts/notarize-macos.sh --out dist/cmns-<sha> --component cmns \
+  --identity "Developer ID Application: <name> (<team id>)" --keychain-profile <profile>
+python3 scripts/check-cmns-artifacts.py --out dist/cmns-<sha> --version <version> \
+  --commit <sha> --target aarch64-apple-darwin --team-id <team id>
+```
+
+`--identity` also takes the identity's SHA-1 from `security find-identity`.
+`notarytool submit --wait` usually returns within minutes. The check, given
+`--team-id`, verifies each signature strictly, the hardened runtime, the
+entitlements, the Developer ID authority, the team and the secure timestamp,
+and that each binary is the one `NOTARIZATION.json` records; it says it did
+not check Apple's ticket, which only Gatekeeper's online check can. A run
+that stops after signing and before repacking (the machine stops) leaves
+`target/` changed and the archive not; build again.
+
+### The dry run
+
+`--dry-run` signs ad hoc, without a timestamp, and submits to a stand-in
+notarytool named by `NOTARIZE_TEST_NOTARYTOOL`; release mode refuses that
+variable. A dry run's `BUILD-INFO.json` gets a note saying so, so the
+artifact check refuses it without `--allow-note`, and its
+`NOTARIZATION.json` says `"notarized": false`. `scripts/test_notarize_macos.py`
+runs it with a stand-in that reads each binary's code-directory hash from the
+zip, and checks the refusals, the repack and the signature checks.
+
+Run on 2026-12-03 on a copy of T320.123's node output (0.9.49): the dry run
+qualified the archive before signing (SHA-256 `0e1cc0bd...`, 35,118,769
+bytes), signed, repacked and qualified it again (SHA-256 `0bdaebad...`,
+34,690,730 bytes: codesign's 16 KiB page hashes replace the linker's 4 KiB
+ones), and `cmn-http` taken from the repacked archive ran the opensanctions
+guest. Only a real run proves the rest: that Apple accepts the submission,
+that its log lists the code-directory hashes as the script reads them, and
+that a downloaded binary passes Gatekeeper.

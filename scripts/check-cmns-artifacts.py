@@ -1,10 +1,24 @@
 #!/usr/bin/env python3
-"""Qualify build-cmns output on its native host, without building or signing."""
+"""Qualify build-cmns output on its native host, without building or signing.
+
+    scripts/check-cmns-artifacts.py --out DIR --version V --commit SHA --target T
+        [--allow-note] [--team-id TEAM]
+
+When DIR holds NOTARIZATION.json, which notarize-macos.sh writes after it
+signs the binaries, it also checks the signatures (check_signature below):
+always that each signature verifies strictly, has the hardened runtime, the
+entitlements of scripts/entitlements/ and the code-directory hash the record
+names; for a release (notarized true) also that it is a Developer ID
+Application signature of TEAM with a secure timestamp. It prints a NOT CHECKED
+line for what it cannot check: Apple's acceptance (a bare binary carries no
+stapled ticket) and, for a dry run, the identity.
+"""
 
 import argparse
 import hashlib
 import json
 import platform
+import plistlib
 import re
 import shutil
 import struct
@@ -16,6 +30,8 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 PROFILE = "release: lto=true, codegen-units=1, strip=true"
+NOTARIZATION = "NOTARIZATION.json"
+ENTITLEMENTS = SCRIPTS / "entitlements"
 TARGETS = {
     ("Darwin", "arm64"): "aarch64-apple-darwin",
     ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
@@ -64,7 +80,102 @@ def check_binary(binary, target, version):
     require(reported.get("cmns") == version, "binary version differs from requested version")
 
 
-def qualify(out, version, commit, target):
+def signing_claim(out, component, name, sha256, target, binaries):
+    """NOTARIZATION.json checked against the archive it names, or None without one."""
+    path = out / NOTARIZATION
+    if not path.exists():
+        return None
+    claim = json.loads(path.read_text())
+    require(isinstance(claim, dict) and claim.get("notarized") in (True, False),
+            f"{NOTARIZATION} must say notarized true or false")
+    require(target.endswith("-apple-darwin"), f"{NOTARIZATION} beside a non-macOS archive")
+    for key, value in {"component": component, "target": target, "archive": name,
+                       "sha256": sha256}.items():
+        require(claim.get(key) == value, f"{NOTARIZATION} {key} does not match the archive")
+    require(isinstance(claim.get("binaries"), dict) and set(claim["binaries"]) == set(binaries),
+            f"{NOTARIZATION} must name exactly the archive's binaries")
+    require(claim["notarized"] is False or claim.get("status") == "Accepted",
+            f"{NOTARIZATION} claims notarisation without an accepted submission")
+    return claim
+
+
+def expected_entitlements(name):
+    """The entitlements notarize-macos.sh signs a binary with: its file, or none."""
+    path = ENTITLEMENTS / f"{Path(name).name}.plist"
+    if not path.exists():
+        return {}
+    with path.open("rb") as stream:
+        return plistlib.load(stream)
+
+
+def codesign_details(binary):
+    """codesign's description of a binary's signature: its key=value lines, the
+    flags, the authorities in order and the entitlements."""
+    text = subprocess.run(["codesign", "-dvvv", str(binary)], check=True, capture_output=True,
+                          text=True).stderr
+    details, authorities = {}, []
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        if key == "Authority":
+            authorities.append(value)
+        details.setdefault(key, value)
+    flags = details.get("CodeDirectory v", "")
+    flags = flags[flags.find("(") + 1:flags.find(")")].split(",") if "(" in flags else []
+    xml = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(binary)],
+                         check=True, capture_output=True).stdout
+    entitlements = plistlib.loads(xml) if xml.strip() else {}
+    return details, flags, authorities, entitlements
+
+
+def check_signature(binary, name, claim, team_id):
+    """A signed binary is the one NOTARIZATION.json describes; read, never run."""
+    verified = subprocess.run(["codesign", "--verify", "--strict", str(binary)],
+                              capture_output=True, text=True)
+    require(verified.returncode == 0, f"{name}: the signature does not verify: "
+            f"{verified.stderr.strip()}")
+    details, flags, authorities, entitlements = codesign_details(binary)
+    require("runtime" in flags, f"{name} is not signed with the hardened runtime")
+    require(entitlements == expected_entitlements(name),
+            f"{name} has entitlements {sorted(entitlements)}, expected "
+            f"{sorted(expected_entitlements(name))}")
+    require(details.get("CDHash") == claim["binaries"][name].get("cdhash"),
+            f"{name}'s signature is not the one {NOTARIZATION} records")
+    if not claim["notarized"]:
+        return
+    require("adhoc" not in flags and authorities
+            and authorities[0].startswith("Developer ID Application: "),
+            f"{name} is not signed with a Developer ID Application identity")
+    require(details.get("TeamIdentifier") == team_id,
+            f"{name} is signed by team {details.get('TeamIdentifier')}, expected {team_id}")
+    require("Timestamp" in details, f"{name}'s signature has no secure timestamp")
+
+
+def check_claim_team(claim, team_id):
+    if claim and claim["notarized"]:
+        require(team_id, f"{NOTARIZATION} claims notarisation: give --team-id to check it against")
+        require(claim.get("team_id") == team_id,
+                f"{NOTARIZATION} names team {claim.get('team_id')}, expected {team_id}")
+
+
+def claim_lines(claim, target):
+    """What the signature check did not check, said plainly."""
+    if claim is None:
+        if target.endswith("-apple-darwin"):
+            return [f"NOT CHECKED: signature and notarisation (no {NOTARIZATION}: the binaries "
+                    f"are as the build left them)"]
+        return []
+    if claim["notarized"]:
+        return [f"NOT CHECKED: Apple's notarisation of the binaries; a bare binary carries no "
+                f"stapled ticket and Gatekeeper asks Apple online ({NOTARIZATION} records "
+                f"submission {claim.get('submission_id')} as Accepted)"]
+    return ["NOT CHECKED: Developer ID identity, team, secure timestamp and notarisation: this "
+            "output is a dry run, signed ad hoc and submitted only to a stand-in; it is not a "
+            "release"]
+
+
+def qualify(out, version, commit, target, allow_note=False, team_id=None):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "commit must be 40 lowercase hex digits")
     require(re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]*", version), "unsafe version")
     require(TARGETS.get((platform.system(), platform.machine())) == target,
@@ -96,9 +207,12 @@ def qualify(out, version, commit, target):
                     "archive ownership/mode/type/extended headers differ")
         require(members[0].mtime == members[1].mtime, "archive timestamps differ")
         info = json.load(bundle.extractfile(members[0]))
-        require(isinstance(info, dict) and set(info) ==
-                {"component", "version", "commit", "target", "build_profile", "rustc"},
-                "candidate BUILD-INFO must contain exactly the six required keys; no note")
+        keys = {"component", "version", "commit", "target", "build_profile", "rustc"}
+        if allow_note and isinstance(info, dict) and "note" in info:
+            keys.add("note")
+        require(isinstance(info, dict) and set(info) == keys,
+                "candidate BUILD-INFO must contain exactly the six required keys"
+                + (" (and note)" if allow_note else "; no note"))
         for key, value in {"component": "cmns", "version": version, "commit": commit,
                            "target": target, "build_profile": PROFILE}.items():
             require(info.get(key) == value, f"BUILD-INFO {key} mismatch")
@@ -112,18 +226,29 @@ def qualify(out, version, commit, target):
         require(built.is_file() and digest(built) == digest(binary),
                 "archive binary differs from build output")
         check_binary(binary, target, version)
+        claim = signing_claim(out, "cmns", name, expected["sha256"], target, ["cmns"])
+        check_claim_team(claim, team_id)
+        if claim:
+            check_signature(binary, "cmns", claim, team_id)
+    for line in claim_lines(claim, target):
+        print(line)
     print(f"qualified: {name} sha256={expected['sha256']} size={expected['size']}")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--target", choices=TARGETS.values(), required=True)
+    parser.add_argument("--allow-note", action="store_true",
+                        help="accept a BUILD-INFO note (a proof or dry run, not a candidate)")
+    parser.add_argument("--team-id", help="the Developer ID team a notarised output must carry")
     arguments = parser.parse_args()
     try:
-        qualify(arguments.out.resolve(), arguments.version, arguments.commit, arguments.target)
+        qualify(arguments.out.resolve(), arguments.version, arguments.commit, arguments.target,
+                arguments.allow_note, arguments.team_id)
     except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"check-cmns-artifacts: {error}\n")
 

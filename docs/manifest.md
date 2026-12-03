@@ -48,6 +48,8 @@ component     = {
   "storage_format": INTEGER,             optional; the node's on-disk format number
   "sync_alpn":      STRING,              optional; the node's sync protocol ALPN
   "notarized":      BOOLEAN              optional; macOS assets are notarised
+                                         (true only from NOTARIZATION.json,
+                                         docs/building.md)
 }
 asset         = {
   "url":    HTTPS_URL,                   ends in the asset's file name

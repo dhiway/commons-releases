@@ -78,6 +78,9 @@ Commit `keys/stable-1.pub` and `keys/stable-2.pub`.
    `assets.json` ([building.md](building.md)). Check it:
    `shasum -a 256 -c SHA256SUMS`.
 2. Edit `stable/manifest.json`: add or update the set from `assets.json`,
+   set a component's `notarized` to `true` only when its build folder's
+   `NOTARIZATION.json` says `"notarized": true` for that archive
+   ([building.md](building.md#signing-and-notarising-the-macos-binaries)),
    raise `sequence` by one, set `published` to now and `expires` (suggested:
    90 days later).
 3. Sign and verify:

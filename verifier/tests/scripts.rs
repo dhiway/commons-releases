@@ -8,10 +8,14 @@
 //! - Python suites qualify native artifact fixtures, run `build-node.sh` end
 //!   to end with a stand-in `cargo`, and exercise the existing verifier with
 //!   disposable TEST keys and full, partial and absent assets.
+//! - `notarize-macos.sh` signs ad hoc, submits to a stand-in notarytool,
+//!   refuses what it must and repacks; the artifact checks verify the
+//!   signatures (on an arm64 Mac only: it needs `codesign` and `ditto`;
+//!   elsewhere its suite reports every test skipped).
 //!
 //! They need `python3` (3.11 or later), `git`, `ssh-keygen`, `cc` and `strip`,
-//! and on a Mac `otool` and `nm`, on Linux `readelf`. A missing tool fails a
-//! test; native Linux fixture coverage runs only on Linux.
+//! and on a Mac `otool`, `nm`, `codesign` and `ditto`, on Linux `readelf`. A
+//! missing tool fails a test; native Linux fixture coverage runs only on Linux.
 
 mod common;
 
@@ -47,6 +51,18 @@ fn node_archive_build_and_qualification_regressions() {
         .args(["discover", "-s"])
         .arg(scripts())
         .args(["-p", "test_node_artifact_checks.py", "-v"])
+        .env("PYTHONDONTWRITEBYTECODE", "1"));
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn macos_signing_and_notarisation_regressions() {
+    let (code, out) = run(Command::new("python3")
+        .arg("-m")
+        .arg("unittest")
+        .args(["discover", "-s"])
+        .arg(scripts())
+        .args(["-p", "test_notarize_macos.py", "-v"])
         .env("PYTHONDONTWRITEBYTECODE", "1"));
     assert_eq!(code, 0, "{out}");
 }

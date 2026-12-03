@@ -23,11 +23,13 @@ and it never uses the network.
 | `verifier/` | `commons-release-verify`: the offline verifier, a Rust library and command. |
 | `scripts/build-cmns.sh` | The release build of `cmns` archives ([docs/building.md](docs/building.md)). |
 | `scripts/build-node.sh` | The release build of node archives: `cmn`, `cmn-http` and, on x86-64 Linux, the workbook worker ([docs/building.md](docs/building.md#the-node-archive)). |
-| `scripts/release-build-lib.sh`, `scripts/pack-release.py` | The build and packing steps the two build scripts share. |
+| `scripts/release-build-lib.sh`, `scripts/pack-release.py` | The build and packing steps the two build scripts share; `pack-release.py repack` also repacks after signing. |
+| `scripts/notarize-macos.sh` | Signs a macOS build's binaries with the Developer ID identity and the hardened runtime, has Apple notarise them, and repacks ([docs/building.md](docs/building.md#signing-and-notarising-the-macos-binaries)). |
+| `scripts/entitlements/cmn-http.plist` | `cmn-http`'s one entitlement under the hardened runtime, which wasmtime needs. |
 | `scripts/check-release-profile.py`, `scripts/check-stripped.sh` | The release-profile and stripped-binary checks `build-cmns.sh` runs. |
 | `scripts/check-cmns-artifacts.py` | Native archive qualification: metadata, checksums, architecture, static Linux linkage, stripping and binary version. |
-| `scripts/check-node-artifacts.py` | The same for a node archive: exact members, file types and modes, build information, and on the native host `cmn --version` and `cmn-http --version`. |
-| `scripts/test_artifact_checks.py`, `scripts/test_node_artifact_checks.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact regressions and an offline manifest exercise with temporary TEST keys. |
+| `scripts/check-node-artifacts.py` | The same for a node archive: exact members, file types and modes, build information, and on the native host `cmn --version` and `cmn-http --version`. Both checks verify the signatures of a signed macOS output. |
+| `scripts/test_artifact_checks.py`, `scripts/test_node_artifact_checks.py`, `scripts/test_notarize_macos.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact and signing regressions (ad hoc, with a stand-in notarytool) and an offline manifest exercise with temporary TEST keys. |
 | `scripts/sign-manifest.sh` | Signs a channel's manifest and verifies the result. |
 
 No channel directory exists yet: nothing has been released.
@@ -46,7 +48,20 @@ Archives use deterministic metadata; binary reproducibility across hosts is
 not yet proved. Linux assets are built on the AWS builders. The owner signs
 stable manifests with a hardware key; dev and beta have an approval-gated CI
 signing workflow. Building the macOS
-assets needs a macOS host, which the Linux builders are not.
+assets needs a macOS host, which the Linux builders are not. The macOS
+binaries (`cmns`, `cmn`, `cmn-http`) are signed with the Developer ID
+identity, with the hardened runtime, and notarised by Apple
+(owner ruling, 2026-12-03); `scripts/notarize-macos.sh` does it once the
+owner has stored the notary credentials in the keychain:
+
+```sh
+xcrun notarytool store-credentials <profile> --apple-id <Apple ID> \
+  --team-id <team id> --password <app-specific password>
+scripts/notarize-macos.sh --out <build-node.sh --out> --component node \
+  --identity "Developer ID Application: <name> (<team id>)" --keychain-profile <profile>
+```
+
+No real notarisation has run yet; the script is proved by an ad-hoc dry run.
 
 Recorded proof status (2026-12-02): `build-cmns.sh` produced an arm64 macOS
 archive from commons-cli `667ba2b`, then an x86_64 Linux musl archive through

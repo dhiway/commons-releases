@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Packs release archives and lists them, for build-cmns.sh and build-node.sh.
+"""Packs release archives and lists them, for build-cmns.sh and build-node.sh,
+and repacks them after signing, for notarize-macos.sh.
 
     pack-release.py pack --out DIR --stem STEM --epoch SECONDS \
         --info KEY=VALUE... --member NAME SOURCE MODE...
     pack-release.py sums --out DIR --prefix PREFIX
+    pack-release.py repack --archive FILE --from DIR [--note TEXT]
 
 `pack` writes DIR/STEM.tar.gz. Its first member is STEM/BUILD-INFO.json
 (mode 0644), the --info pairs in the order given, as indented JSON; then each
@@ -16,6 +18,15 @@ No directory, link or device entry is ever written.
 `sums` lists every DIR/PREFIX*.tar.gz in DIR/SHA256SUMS (`sha256sum -c`
 format) and DIR/assets.json (target -> file, sha256, size), the target being
 the file name between PREFIX and `.tar.gz`.
+
+`repack` rewrites an archive `pack` wrote, after its binaries were signed
+(notarize-macos.sh): every member keeps its name, order, mode and date, and
+each member other than BUILD-INFO.json takes the bytes of the file of the same
+base name in DIR. BUILD-INFO.json keeps its bytes, unless --note is given:
+then it is rewritten as `pack` writes it, with TEXT as "note" (appended, after
+"; ", to a note it already has). It refuses an archive with any entry that is
+not a regular file, and a member with no file in DIR. Repacking with unchanged
+files gives the archive back byte for byte.
 """
 
 import argparse
@@ -36,6 +47,20 @@ def entry(tar, name, data, mode, epoch):
     tar.addfile(info, io.BytesIO(data))
 
 
+def write(path, entries, epoch):
+    """The archive at path: entries (name, bytes, mode) in order, as pack writes them."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for name, data, mode in entries:
+            entry(tar, name, data, mode, epoch)
+    with open(path, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
+        gz.write(raw.getvalue())
+
+
+def info_bytes(meta):
+    return json.dumps(meta, indent=2).encode() + b"\n"
+
+
 def pack(args):
     meta = {}
     for pair in args.info:
@@ -43,16 +68,36 @@ def pack(args):
         if not sep or not key:
             sys.exit(f"pack-release: --info {pair!r} is not KEY=VALUE")
         meta[key] = value
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        entry(tar, f"{args.stem}/BUILD-INFO.json",
-              json.dumps(meta, indent=2).encode() + b"\n", 0o644, args.epoch)
-        for name, source, mode in args.member:
-            with open(source, "rb") as f:
-                entry(tar, f"{args.stem}/{name}", f.read(), int(mode, 8), args.epoch)
-    path = os.path.join(args.out, f"{args.stem}.tar.gz")
-    with open(path, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
-        gz.write(raw.getvalue())
+    entries = [(f"{args.stem}/BUILD-INFO.json", info_bytes(meta), 0o644)]
+    for name, source, mode in args.member:
+        with open(source, "rb") as f:
+            entries.append((f"{args.stem}/{name}", f.read(), int(mode, 8)))
+    write(os.path.join(args.out, f"{args.stem}.tar.gz"), entries, args.epoch)
+
+
+def repack(args):
+    with tarfile.open(args.archive, "r:gz") as tar:
+        members = tar.getmembers()
+        if not members or any(not m.isfile() for m in members):
+            sys.exit(f"pack-release: {args.archive} holds an entry that is not a regular file")
+        if len({m.mtime for m in members}) != 1:
+            sys.exit(f"pack-release: {args.archive}'s entries are not all dated alike")
+        entries = []
+        for m in members:
+            if m.name.endswith("/BUILD-INFO.json"):
+                data = tar.extractfile(m).read()
+                if args.note:
+                    meta = json.loads(data)
+                    meta["note"] = f"{meta['note']}; {args.note}" if meta.get("note") else args.note
+                    data = info_bytes(meta)
+            else:
+                source = os.path.join(args.source, os.path.basename(m.name))
+                if not os.path.isfile(source):
+                    sys.exit(f"pack-release: no file {source} for member {m.name}")
+                with open(source, "rb") as f:
+                    data = f.read()
+            entries.append((m.name, data, m.mode))
+    write(args.archive, entries, members[0].mtime)
 
 
 def sums(args):
@@ -85,8 +130,12 @@ def main():
     s = commands.add_parser("sums")
     s.add_argument("--out", required=True)
     s.add_argument("--prefix", required=True)
+    r = commands.add_parser("repack")
+    r.add_argument("--archive", required=True)
+    r.add_argument("--from", dest="source", required=True)
+    r.add_argument("--note")
     args = parser.parse_args()
-    (pack if args.command == "pack" else sums)(args)
+    {"pack": pack, "sums": sums, "repack": repack}[args.command](args)
 
 
 if __name__ == "__main__":

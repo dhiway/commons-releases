@@ -167,6 +167,9 @@ Steps 1 and 2 now exist as `scripts/build-node.sh` and
 `scripts/check-node-artifacts.py` (T320.123; see building.md, "The node
 archive"), to the archive contract of the 2026-12-03 cmns node-install design:
 `cmn` and `cmn-http` from one commit, plus the workbook worker on x86-64
-Linux. Steps 3 and 4, the services collector change, the Linux musl proof and
-the macOS notarisation decision remain open. No real signing, AWS launch or
-publication was done.
+Linux. Steps 3 and 4, the services collector change and the Linux musl proof
+remain open. The macOS notarisation decision is made (owner ruling,
+2026-12-03: `cmns`, `cmn` and `cmn-http` are notarised), and
+`scripts/notarize-macos.sh` does it (building.md, "Signing and notarising the
+macOS binaries"); it has run only as an ad-hoc dry run. No real signing, AWS
+launch or publication was done.

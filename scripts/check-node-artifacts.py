@@ -2,6 +2,7 @@
 """Qualify build-node.sh output, without building or signing.
 
     scripts/check-node-artifacts.py --out DIR --version V --commit SHA --target T [--allow-note]
+        [--team-id TEAM]
 
 DIR is build-node.sh's --out, with its exported src/ and target/ still in it.
 It checks:
@@ -28,6 +29,11 @@ which must print `cmn V (SHA)` and `cmn-http V (SHA)`. On any other host it
 first prints a NOT RUN line naming those checks, and then says "qualified
 without the run checks" instead of "qualified". Run it only on trusted build
 output: on the native host it runs the binaries.
+
+When DIR holds NOTARIZATION.json (notarize-macos.sh), it checks the record
+against the archive and, on a Mac, each binary's signature as
+check-cmns-artifacts.py does (its header): with --team-id for a notarised
+release. It says plainly what it did not check.
 """
 
 import argparse
@@ -64,7 +70,7 @@ def expected_members(stem, target):
     return [f"{stem}/BUILD-INFO.json"] + [f"{stem}/{name}" for name in binaries(target)]
 
 
-def qualify(out, version, commit, target, allow_note=False):
+def qualify(out, version, commit, target, allow_note=False, team_id=None):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "commit must be 40 lowercase hex digits")
     require(re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]*", version), "unsafe version")
     native = TARGETS.get((platform.system(), platform.machine())) == target
@@ -86,6 +92,8 @@ def qualify(out, version, commit, target, allow_note=False):
         header = stream.read(10)
     require(header[:4] == b"\x1f\x8b\x08\x00" and header[4:8] == bytes(4),
             "gzip must have no variable flags/name/time")
+    claim = cmns.signing_claim(out, "node", name, expected["sha256"], target, binaries(target))
+    cmns.check_claim_team(claim, team_id)
     with tarfile.open(archive, "r:gz") as bundle, tempfile.TemporaryDirectory() as temporary:
         members = bundle.getmembers()
         require([member.name for member in members] == expected_members(stem, target),
@@ -128,16 +136,21 @@ def qualify(out, version, commit, target, allow_note=False):
                 cmns.check_header(binary, target)
                 continue
             cmns.check_native(binary, target)
+            if claim:
+                cmns.check_signature(binary, relative, claim, team_id)
             if relative in ("cmn", "cmn-http"):
                 printed = subprocess.check_output([str(binary), "--version"], text=True).strip()
                 wanted = f"{relative} {version} ({commit})"
                 require(printed == wanted,
                         f"{relative} --version printed {printed!r}, expected {wanted!r}")
     if native:
+        for line in cmns.claim_lines(claim, target):
+            print(line)
         print(f"qualified: {name} sha256={expected['sha256']} size={expected['size']}")
     else:
-        print(f"NOT RUN on this host: stripping, static linkage and --version (the archive "
-              f"is for {target}); run this check on that host to qualify it fully")
+        signature = ", the signatures" if target.endswith("-apple-darwin") else ""
+        print(f"NOT RUN on this host: stripping, static linkage and --version{signature} (the "
+              f"archive is for {target}); run this check on that host to qualify it fully")
         print(f"qualified without the run checks: {name} sha256={expected['sha256']} "
               f"size={expected['size']}")
 
@@ -151,10 +164,11 @@ def main():
     parser.add_argument("--target", choices=TARGETS.values(), required=True)
     parser.add_argument("--allow-note", action="store_true",
                         help="accept a BUILD-INFO note (a proof build, not a candidate)")
+    parser.add_argument("--team-id", help="the Developer ID team a notarised output must carry")
     arguments = parser.parse_args()
     try:
         qualify(arguments.out.resolve(), arguments.version, arguments.commit, arguments.target,
-                arguments.allow_note)
+                arguments.allow_note, arguments.team_id)
     except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"check-node-artifacts: {error}\n")
 
