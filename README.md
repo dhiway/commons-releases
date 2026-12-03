@@ -1,137 +1,141 @@
-# commons-releases
+# Commons downloads
 
-This repository is where Commons publishes its downloadable builds: the node
-(`cmn`, with `cmn-http`), the command-line tool `cmns` and the App. It holds no
-product source code. It holds release tooling and, per channel, a signed
-manifest that says which builds exist and how to check them; the builds
-themselves are release assets.
+This is where Commons publishes its downloadable builds:
 
-Clients (`cmns update`, later the App) fetch a channel's manifest, verify it
-with the public keys they carry, and only then download anything. The
-verifier in `verifier/` is the code that does that check; any client calls it,
-and it never uses the network.
+- **`cmns`**, the Commons command line. It is the one thing you download by
+  hand. It installs and runs everything else.
+- **The Commons node** (`cmn`) and its HTTP sidecar (`cmn-http`), which `cmns`
+  fetches, verifies and installs for you.
 
-## Layout
+The current release is **0.9.49, a beta**:
+[release notes and files](https://github.com/dhiway/commons-releases/releases/tag/v0.9.49).
 
-| Path | What it is |
+| Platform | Supported |
 |---|---|
-| `<channel>/manifest.json` | The channel's manifest, schema 1 ([docs/manifest.md](docs/manifest.md)). |
-| `<channel>/manifest.json.sig` | Its detached OpenSSH signature ([docs/signing.md](docs/signing.md)). |
-| `keys/<channel>-<n>.pub` | The public keys clients trust for a channel ([keys/README.md](keys/README.md)). |
-| `examples/` | One example manifest per channel (`dev`, `beta`, `stable`); not live, never signed. |
-| `schema/manifest.schema.json` | The manifest's JSON Schema. |
-| `verifier/` | `commons-release-verify`: the offline verifier, a Rust library and command. |
-| `scripts/build-cmns.sh` | The release build of `cmns` archives ([docs/building.md](docs/building.md)). |
-| `scripts/build-node.sh` | The release build of node archives: `cmn`, `cmn-http` and, on x86-64 Linux, the workbook worker ([docs/building.md](docs/building.md#the-node-archive)). |
-| `scripts/release-build-lib.sh`, `scripts/pack-release.py` | The build and packing steps the two build scripts share; `pack-release.py repack` also repacks after signing. |
-| `scripts/notarize-macos.sh` | Signs a macOS build's binaries with the Developer ID identity and the hardened runtime, has Apple notarise them, and repacks ([docs/building.md](docs/building.md#signing-and-notarising-the-macos-binaries)). |
-| `scripts/entitlements/cmn-http.plist` | `cmn-http`'s one entitlement under the hardened runtime, which wasmtime needs. |
-| `scripts/check-release-profile.py`, `scripts/check-stripped.sh` | The release-profile and stripped-binary checks `build-cmns.sh` runs. |
-| `scripts/check-cmns-artifacts.py` | Native archive qualification: metadata, checksums, architecture, static Linux linkage, stripping and binary version. |
-| `scripts/check-node-artifacts.py` | The same for a node archive: exact members, file types and modes, build information, and on the native host `cmn --version` and `cmn-http --version`. Both checks verify the signatures of a signed macOS output. |
-| `scripts/test_artifact_checks.py`, `scripts/test_node_artifact_checks.py`, `scripts/test_notarize_macos.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact and signing regressions (ad hoc, with a stand-in notarytool) and an offline manifest exercise with temporary TEST keys. |
-| `scripts/sign-manifest.sh` | Signs a channel's manifest and verifies the result. |
+| macOS on Apple silicon | Yes. The binaries are signed and notarised by Apple. |
+| Linux on x86-64 | Yes. The binaries are static and need no particular distribution. |
+| macOS on Intel, Linux on ARM, Windows | Not yet. |
 
-No channel directory exists yet: nothing has been released.
+## Install `cmns`
 
-## Channel policy
-
-- **`dev`**: the only channel until the owner declares the first release.
-- **`beta`**: every public release is a `beta` until everything is released.
-- **`stable`**: does not exist before then.
-
-Every release on every channel is built with the optimised release profile
-(`lto`, one codegen unit, stripped); the manifest records it in each set's
-`build_profile`, and the verifier rejects a set whose profile is not exactly
-the one `scripts/build-cmns.sh` records after checking the whole profile.
-Archives use deterministic metadata; binary reproducibility across hosts is
-not yet proved. Linux assets are built on the AWS builders. The owner signs
-stable manifests with a hardware key; dev and beta have an approval-gated CI
-signing workflow. Building the macOS
-assets needs a macOS host, which the Linux builders are not. The macOS
-binaries (`cmns`, `cmn`, `cmn-http`) are signed with the Developer ID
-identity, with the hardened runtime, and notarised by Apple
-(owner ruling, 2026-12-03); `scripts/notarize-macos.sh` does it once the
-owner has stored the notary credentials in the keychain:
+**macOS (Apple silicon)**
 
 ```sh
-xcrun notarytool store-credentials <profile> --apple-id <Apple ID> \
-  --team-id <team id> --password <app-specific password>
-scripts/notarize-macos.sh --out <build-node.sh --out> --component node \
-  --identity "Developer ID Application: <name> (<team id>)" \
-  --team-id <team id> --keychain-profile <profile>
+curl -LO https://github.com/dhiway/commons-releases/releases/download/v0.9.49/cmns-0.9.49-aarch64-apple-darwin.tar.gz
+curl -LO https://github.com/dhiway/commons-releases/releases/download/v0.9.49/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+tar -xzf cmns-0.9.49-aarch64-apple-darwin.tar.gz
+sudo install -m 755 cmns-0.9.49-aarch64-apple-darwin/cmns /usr/local/bin/cmns
 ```
 
-No real notarisation has run yet; the script is proved by an ad-hoc dry run.
-
-Recorded proof status (2026-12-02): `build-cmns.sh` produced an arm64 macOS
-archive from commons-cli `667ba2b`, then an x86_64 Linux musl archive through
-the AWS builder's release phase (T320.64, 2026-11-26/27). Both are proof
-builds from that historical head, not release candidates. The Linux archive
-was checked for stripping and static linkage and its binary ran on Linux.
-The dev CI signing proof (T320.68) verified a throwaway manifest, with
-`assets-checked 0 of 2`; it proves signing, not real asset qualification.
-`scripts/build-node.sh` builds the node archive from a `commons-node` commit
-(T320.123, 2026-12-03); its Linux musl build is not yet proved. Final component SHAs and
-matching versions, paired-node packaging, and qualification of the resulting
-candidate artifacts remain release gates. See [docs/building.md](docs/building.md).
-
-## The set rule
-
-A manifest lists *sets*: a node, a `cmns` and optionally an App that are known
-to work together. One version number identifies a set: `cmns` carries the
-node's version, so in every set `cmns.version` equals `node.version`, and the
-verifier rejects a manifest where they differ.
-
-A set with `format_change: true` changes the node's on-disk format. Node and
-`cmns` then move together as one set or not at all, the node needs a new data
-directory (`requires_data_dir: "new"`), and nothing is migrated or
-downgraded. A set without a format change keeps the data directory
-(`requires_data_dir: "same"`).
-
-## The signing rule
-
-- `stable` is signed by the owner, on the owner's machine, with an Ed25519 key
-  held on a hardware token.
-- `dev` and `beta` may be signed by CI, in a protected environment that holds
-  the key.
-- Nothing is ever signed on a build machine. The builders produce archives and
-  `SHA256SUMS`; the signer checks them and signs the manifest that lists them.
-- Each channel has two key slots, the key in use and the next one, so a key can
-  be rotated or replaced without stranding clients.
-
-The exact commands are in [docs/signing.md](docs/signing.md).
-
-## Verifying a manifest
+**Linux (x86-64)**
 
 ```sh
-cargo run --release -p commons-release-verify -- \
-  --manifest beta/manifest.json --key keys/beta-1.pub --channel beta \
-  --last-sequence 41 --assets ~/Downloads/commons
+curl -LO https://github.com/dhiway/commons-releases/releases/download/v0.9.49/cmns-0.9.49-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://github.com/dhiway/commons-releases/releases/download/v0.9.49/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf cmns-0.9.49-x86_64-unknown-linux-musl.tar.gz
+sudo install -m 755 cmns-0.9.49-x86_64-unknown-linux-musl/cmns /usr/local/bin/cmns
 ```
 
-It exits 0 when every check passes, 20 when one fails (stderr names it:
-`verification failed: expires: the manifest expired at ...`), and 1 on any
-other error. The checks, in order: `signature`, `schema`, `channel`,
-`published`, `expires`, `sequence`, `set-version`, then `asset-size` and
-`asset-sha256` for each asset found in `--assets` (and `assets-absent` if that
-directory holds none of them).
+The checksum line must print `OK` before you go on. Any folder on your `PATH`
+works in place of `/usr/local/bin`; one you own needs no `sudo`.
 
-## The verifier is a pinned interface
+Check it:
 
-`cmns` does not repeat these checks. It depends on the `commons-release-verify`
-library from this repository, over `https://` at a full commit, so a change to
-the library's public interface breaks `cmns` at its next pin. That interface is
-listed in the crate documentation (`verifier/src/lib.rs`) and exercised the
-way a client uses it by `verifier/tests/client.rs`:
+```sh
+cmns --version        # cmns 0.9.49
+cmns update check     # what the beta channel offers, after verifying its signature
+```
 
-- `PublicKey::read_file` and `PublicKey::from_key_text` read a key;
-  `TrustedKeys { current, next }` holds a channel's two slots.
-- `verify(bytes, signature, &Options { keys, now, channel, last_sequence,
-  assets_dir })` returns `Verified`, or `Error::Failed { check, detail }`
-  with a `Check` to match on (`Check::as_str` is the name printed above), or
-  `Error::Io`.
-- `Verified::manifest.sets` gives each set's `format_change`,
-  `requires_data_dir` and `components.cmns`, `.node` and `.app`, each with
-  `version`, `commit` and `assets` keyed by target triple (`url`, `sha256`,
-  `size`).
+## Install and run a node
+
+```sh
+cmns node install --service none
+```
+
+This downloads the node and the sidecar, checks them against the signed
+release manifest, and puts them in `~/.local/share/commons/node/`. Nothing is
+installed if any check fails.
+
+Then create your node once, and start it. Choose any folder for its data; the
+examples use `~/commons-node`:
+
+```sh
+~/.local/share/commons/node/current/cmn init --data-dir ~/commons-node
+cmns node start --data-dir ~/commons-node
+cmns node stop  --data-dir ~/commons-node
+```
+
+`init` asks a few questions, including how to protect the node's key. Keep the
+data folder: it holds the node's identity.
+
+To have the node start at login and restart if it fails, install it with a
+per-user service once the data folder exists (a LaunchAgent on macOS, a
+systemd user unit on Linux):
+
+```sh
+cmns node install --data-dir ~/commons-node
+cmns node service remove      # removes the service; the node and its data stay
+```
+
+> **Known rough edge in 0.9.49.** Creating the node means calling `cmn` by its
+> full path, as above, and `cmns node install` without `--service none` or
+> `--data-dir` refuses. The next beta is planned to add `cmns node init` and a
+> default data folder, so that the first run is `cmns node install`,
+> `cmns node init`, `cmns node start`.
+
+## Update
+
+```sh
+cmns update check     # exit 0: current; exit 10: an update is available
+cmns update apply     # updates cmns itself and keeps the previous version
+```
+
+## What `cmns` checks before it installs anything
+
+`cmns` never trusts a download because of where it came from. For every
+install and update it:
+
+1. fetches the channel's manifest from this repository
+   ([`beta/manifest.json`](beta/manifest.json)) and its signature;
+2. verifies the signature with the public key compiled into `cmns`. The beta
+   key is [`keys/beta-1.pub`](keys/beta-1.pub), fingerprint
+   `SHA256:QuSvqhpiilVtX78bsuPdT6oeDmJU2AjMh3f4owtNn6I`;
+3. refuses a manifest that has expired or is older than one it has already
+   seen;
+4. downloads each file and checks its size and SHA-256 against the manifest.
+
+If any step fails, `cmns` exits with code 20, says which check failed, and
+changes nothing.
+
+Exit codes are the same across `cmns`: `0` done, `10` an update is available,
+`20` a verification failed, `30` refused (the message says why), `1` anything
+else, such as no network.
+
+## Good to know
+
+- **This is a beta.** Every public release is a beta until Commons declares a
+  stable one. Expect commands and messages to change between betas.
+- **Where things go.** `cmns` keeps its own versions in
+  `~/.local/share/commons/cmns/` and the node's in
+  `~/.local/share/commons/node/` (or under `$XDG_DATA_HOME` if you set it).
+  Your node's data is wherever you gave `--data-dir`.
+- **macOS and Gatekeeper.** Files fetched with `curl` or by `cmns` run without
+  a prompt. A file saved by a web browser is checked with Apple online the
+  first time it runs.
+- **Homebrew** and other package managers are not available yet.
+
+## Problems and questions
+
+Open an issue in this repository with the command you ran and everything it
+printed. Add `cmns --version` and your platform.
+
+## For maintainers
+
+This repository holds no product source code: it holds the release tooling,
+the signed manifest of each channel and the keys clients trust. How a release
+is built, signed and published is in
+[docs/maintaining.md](docs/maintaining.md), with
+[docs/building.md](docs/building.md), [docs/signing.md](docs/signing.md) and
+[docs/manifest.md](docs/manifest.md).
