@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "channel": "beta",
+  "published": "2026-12-03T13:29:00Z",
+  "sequence": 1,
+  "expires": "2027-01-02T13:29:00Z",
+  "sets": [
+    {
+      "id": "0.9.49",
+      "format_change": false,
+      "requires_data_dir": "same",
+      "components": {
+        "cmns": {
+          "version": "0.9.49",
+          "commit": "86d2495f36a7fc193c9efe109ffe2bf4c4d285b1",
+          "assets": {
+            "aarch64-apple-darwin": {
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.49/cmns-0.9.49-aarch64-apple-darwin.tar.gz",
+              "sha256": "ce872bbb235c9480d8d9a94655b5a4f09e19b46e51b2d4116031202ad3a3b547",
+              "size": 4235316
+            },
+            "x86_64-unknown-linux-musl": {
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.49/cmns-0.9.49-x86_64-unknown-linux-musl.tar.gz",
+              "sha256": "8d3a17739275e918204d6c0ddd64383b83840596157b7f3b8100150bb8b0d3ec",
+              "size": 5155093
+            }
+          },
+          "notarized": true
+        },
+        "node": {
+          "version": "0.9.49",
+          "commit": "86d2495f36a7fc193c9efe109ffe2bf4c4d285b1",
+          "assets": {
+            "aarch64-apple-darwin": {
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.49/commons-node-0.9.49-aarch64-apple-darwin.tar.gz",
+              "sha256": "0e347d289a6227706fd6ce30442351dde77421f02cf1cda72322d6ee3364960a",
+              "size": 34760094
+            },
+            "x86_64-unknown-linux-musl": {
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.49/commons-node-0.9.49-x86_64-unknown-linux-musl.tar.gz",
+              "sha256": "458ad30c26252e5c6b469c73723494fbe14339c52023f35965be6552876cfc80",
+              "size": 41791314
+            }
+          },
+          "notarized": true
+        }
+      },
+      "notes_url": "https://github.com/dhiway/commons-releases/releases/tag/v0.9.49",
+      "build_profile": "release: lto=true, codegen-units=1, strip=true"
+    }
+  ]
+}
