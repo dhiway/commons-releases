@@ -127,7 +127,8 @@ failed, and changes nothing.
 `cmns update` and `cmns node install` exit with `0` done, `10` an update is
 available, `20` a verification failed, `30` refused (the message says why), `1`
 anything else, such as no network. A mistyped command exits `2`, and
-`cmns node start` and `stop` return the node's own exit code.
+`cmns node start` and `stop` return the exit code of `cmn`, or of `launchctl` or
+`systemctl` once a service is installed.
 
 ## Good to know
 

@@ -38,7 +38,7 @@ The `beta` channel is live: its first manifest (sequence 1, release 0.9.49) was 
 
 ## Channel policy
 
-- **`dev`**: the only channel until the owner declares the first release.
+- **`dev`**: builds for testing, never announced to users.
 - **`beta`**: every public release is a `beta` until everything is released.
 - **`stable`**: does not exist before then.
 
