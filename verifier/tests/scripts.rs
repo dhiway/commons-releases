@@ -239,10 +239,36 @@ fn git(dir: &Path, args: &[&str]) {
 /// Runs `build-cmns.sh` on a one-commit repository holding `cargo_toml`,
 /// with `bin` first on `PATH` when given.
 fn build_cmns(root: &Path, cargo_toml: &str, bin: Option<&Path>) -> (i32, String) {
+    build_cmns_from(root, cargo_toml, bin, true)
+}
+
+/// As `build_cmns`; `export_subst` false leaves out the `.gitattributes` line
+/// that makes `git archive` fill `crates/cmns/SOURCE_COMMIT`.
+fn build_cmns_from(
+    root: &Path,
+    cargo_toml: &str,
+    bin: Option<&Path>,
+    export_subst: bool,
+) -> (i32, String) {
     let src = root.join("src");
     write(&src.join("Cargo.toml"), cargo_toml);
+    write(&src.join("crates/cmns/SOURCE_COMMIT"), "$Format:%H$\n");
+    let attributes = if export_subst {
+        "crates/cmns/SOURCE_COMMIT export-subst\n"
+    } else {
+        ""
+    };
+    write(&src.join(".gitattributes"), attributes);
     git(&src, &["init", "-q"]);
-    git(&src, &["add", "Cargo.toml"]);
+    git(
+        &src,
+        &[
+            "add",
+            "Cargo.toml",
+            ".gitattributes",
+            "crates/cmns/SOURCE_COMMIT",
+        ],
+    );
     git(&src, &["commit", "-qm", "a workspace"]);
     let home = root.join("cargo-home");
     std::fs::create_dir_all(&home).unwrap();
@@ -277,6 +303,21 @@ fn build_cmns_refuses_a_weakened_profile_before_building() {
     assert!(out.contains("debug-assertions = true"), "{out}");
     assert!(
         out.contains("the release profile is not the optimised one"),
+        "{out}"
+    );
+    assert!(!root.join("out/target").exists(), "cargo ran: {out}");
+}
+
+/// A tree whose `crates/cmns/SOURCE_COMMIT` was not filled by `git archive`
+/// would build a `cmns` that cannot report its commit; the script stops before
+/// cargo runs.
+#[test]
+fn build_cmns_refuses_a_tree_whose_commit_file_is_not_filled() {
+    let root = scratch("build-cmns-commit-file");
+    let (code, out) = build_cmns_from(&root, GOOD_PROFILE, None, false);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("crates/cmns/SOURCE_COMMIT in the exported tree does not name"),
         "{out}"
     );
     assert!(!root.join("out/target").exists(), "cargo ran: {out}");

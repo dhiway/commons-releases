@@ -25,7 +25,10 @@
 # still names --out or $HOME. The build runs with GIT_CEILING_DIRECTORIES=--out,
 # so the crate's build script cannot read the commit of a repository that
 # encloses --out (dist/ in this repository, say); it reads SOURCE_COMMIT,
-# which `git archive` fills. Whether the binary itself is bit-for-bit
+# which `git archive` fills through export-subst. The script refuses a tree
+# whose crates/cmns/SOURCE_COMMIT does not name the commit, and on the host's
+# own target requires `cmns version` to report the version and, as client_rev,
+# the commit's first seven characters. Whether the binary itself is bit-for-bit
 # reproducible across hosts has not been tested. Nothing is signed here: only the manifest
 # is signed, by the owner for stable or protected CI for dev/beta (docs/signing.md).
 #
@@ -72,6 +75,10 @@ release_targets
 release_env_guard
 release_export .
 
+f=crates/cmns/SOURCE_COMMIT
+[ "$(tr -d '[:space:]' < "$OUT/src/$f" 2>/dev/null)" = "$SHA" ] \
+  || die "$f in the exported tree does not name $SHA; cmns could not report its commit"
+
 cd "$OUT/src"
 release_env /build/cmns
 VERSION=$(release_version cmns .)
@@ -83,8 +90,15 @@ for t in "${TARGETS[@]}"; do
   BIN="$OUT/target/$t/release/cmns"
   release_check_binary "$BIN" "$t"
   if [ "$t" = "$DEFAULT" ]; then
-    # The binary must report the version the archive is named for.
-    "$BIN" version | python3 -c 'import json,sys; v=json.load(sys.stdin)["cmns"]; sys.exit(0 if v==sys.argv[1] else "cmns reports "+v+", expected "+sys.argv[1])' "$VERSION"
+    # The binary must report the version the archive is named for, and the
+    # commit it was built from.
+    "$BIN" version | python3 -c '
+import json, sys
+report, version, rev = json.load(sys.stdin), sys.argv[1], sys.argv[2]
+printed = (report.get("cmns"), report.get("client_rev"))
+sys.exit(0 if printed == (version, rev)
+         else f"cmns reports version {printed[0]} at {printed[1]}, expected {version} at {rev}")
+' "$VERSION" "${SHA:0:7}"
   fi
   release_pack "cmns-$VERSION-$t" "$t" "$VERSION" cmns cmns "$BIN" 0755
 done
