@@ -14,8 +14,9 @@ It checks:
   and on x86_64-unknown-linux-* commons-workbook-runtime/commons-workbook-worker
   (the archive contract of the 2026-12-03 cmns node-install design); each a
   regular file (no link, directory or device), BUILD-INFO.json 0644 and the
-  binaries 0755, owned by 0:0 with no names and no extended headers, all with
-  one timestamp;
+  binaries 0755, owned by 0:0 with no names, all with one timestamp, and with
+  no PAX extended header except a "path" record equal to the member's
+  expected name (Python writes one for a name over 100 bytes);
 - BUILD-INFO.json: exactly component "node", version, commit, target,
   build_profile and rustc (and note only with --allow-note, for a proof);
 - each binary in the archive is byte for byte the one in target/T/release/,
@@ -24,8 +25,9 @@ It checks:
 On the target's own host it also checks each binary is stripped and, on
 Linux, statically linked, and runs `cmn --version` and `cmn-http --version`,
 which must print `cmn V (SHA)` and `cmn-http V (SHA)`. On any other host it
-says that those checks did not run. Run it only on trusted build output: on
-the native host it runs the binaries.
+first prints a NOT RUN line naming those checks, and then says "qualified
+without the run checks" instead of "qualified". Run it only on trusted build
+output: on the native host it runs the binaries.
 """
 
 import argparse
@@ -88,14 +90,20 @@ def qualify(out, version, commit, target, allow_note=False):
         members = bundle.getmembers()
         require([member.name for member in members] == expected_members(stem, target),
                 f"unexpected archive members/order: {[member.name for member in members]}")
-        for member in members:
+        for member, wanted_name in zip(members, expected_members(stem, target)):
             mode = 0o644 if member.name.endswith("/BUILD-INFO.json") else 0o755
             require(member.isfile(), f"archive member {member.name} is not a regular file")
             require(member.mode == mode, f"archive member {member.name} has mode "
                     f"{member.mode:o}, expected {mode:o}")
-            require(member.uid == member.gid == 0 and not member.uname and not member.gname
-                    and not member.pax_headers,
-                    f"archive member {member.name} ownership/extended headers differ")
+            require(member.uid == member.gid == 0 and not member.uname and not member.gname,
+                    f"archive member {member.name} ownership differs")
+            # A name longer than ustar's 100 bytes (the worker's, from a
+            # version of 13 characters) is carried in a PAX "path" record,
+            # which is allowed only when it is exactly the expected name.
+            require(set(member.pax_headers) <= {"path"}
+                    and member.pax_headers.get("path", wanted_name) == wanted_name,
+                    f"archive member {member.name} has extended headers "
+                    f"{sorted(member.pax_headers)} other than its own path")
         require(len({member.mtime for member in members}) == 1, "archive timestamps differ")
         info = json.load(bundle.extractfile(members[0]))
         keys = INFO_KEYS | ({"note"} if allow_note and isinstance(info, dict) and "note" in info
@@ -125,10 +133,13 @@ def qualify(out, version, commit, target, allow_note=False):
                 wanted = f"{relative} {version} ({commit})"
                 require(printed == wanted,
                         f"{relative} --version printed {printed!r}, expected {wanted!r}")
-    print(f"qualified: {name} sha256={expected['sha256']} size={expected['size']}")
-    if not native:
-        print("not run on this host: stripping, static linkage and --version "
-              f"(the archive is for {target}); run this check on that host")
+    if native:
+        print(f"qualified: {name} sha256={expected['sha256']} size={expected['size']}")
+    else:
+        print(f"NOT RUN on this host: stripping, static linkage and --version (the archive "
+              f"is for {target}); run this check on that host to qualify it fully")
+        print(f"qualified without the run checks: {name} sha256={expected['sha256']} "
+              f"size={expected['size']}")
 
 
 def main():

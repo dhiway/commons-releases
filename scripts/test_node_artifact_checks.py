@@ -103,18 +103,22 @@ class NodeArchiveChecks(unittest.TestCase):
             (self.out / workspace / "Cargo.toml").write_text(PROFILE)
         self.use(HOST)
 
-    def use(self, target):
+    def use(self, target, version=VERSION):
         """Build output for target: real fixtures on the host, headers elsewhere."""
-        self.target = target
-        self.stem = f"commons-node-{VERSION}-{target}"
-        self.info = dict(component="node", version=VERSION, commit=COMMIT, target=target,
+        self.target, self.version = target, version
+        self.stem = f"commons-node-{version}-{target}"
+        self.info = dict(component="node", version=version, commit=COMMIT, target=target,
                          build_profile=node.PROFILE, rustc="rustc TEST fixture")
+        binary = self.binary
+        if target == HOST and version != VERSION:
+            binary = self.root / f"fixture-{version}"
+            compile_fixture(self.root / f"fixture-{version}-src", binary, version, COMMIT)
         release = self.out / "target" / target / "release"
         release.mkdir(parents=True, exist_ok=True)
         for relative in node.binaries(target):
             built = release / Path(relative).name
             if target == HOST:
-                shutil.copyfile(self.binary, built)
+                shutil.copyfile(binary, built)
             else:
                 built.write_bytes(fake_header(target))
         self.pack()
@@ -123,12 +127,14 @@ class NodeArchiveChecks(unittest.TestCase):
         release = self.out / "target" / self.target / "release"
         return [(name, release / Path(name).name, 0o755) for name in node.binaries(self.target)]
 
-    def pack(self, members=None, link=None, mode=None, extra=None):
-        """Pack with the build's own packer; any mutation is written by hand."""
+    def pack(self, members=None, link=None, mode=None, extra=None, pax=None):
+        """Pack with the build's own packer; any mutation is written by hand.
+
+        pax is (member name, PAX records) to set on that member."""
         members = self.members() if members is None else members
         for old in self.out.glob("*.tar.gz"):
             old.unlink()
-        if link is None and mode is None and extra is None:
+        if link is None and mode is None and extra is None and pax is None:
             command = [sys.executable, str(SCRIPTS / "pack-release.py"), "pack", "--out",
                        str(self.out), "--stem", self.stem, "--epoch", "1234"]
             for key, value in self.info.items():
@@ -150,15 +156,17 @@ class NodeArchiveChecks(unittest.TestCase):
                         member.mode = 0o775
                     if name == link:
                         member.type, member.linkname, member.size = tarfile.SYMTYPE, "../cmn", 0
+                    if pax and name == pax[0]:
+                        member.pax_headers = dict(pax[1])
                     bundle.addfile(member, io.BytesIO(data))
             with (self.out / f"{self.stem}.tar.gz").open("wb") as stream:
                 with gzip.GzipFile(filename="", mode="wb", fileobj=stream, mtime=0) as compressed:
                     compressed.write(raw.getvalue())
         subprocess.run([sys.executable, str(SCRIPTS / "pack-release.py"), "sums", "--out",
-                        str(self.out), "--prefix", f"commons-node-{VERSION}-"], check=True)
+                        str(self.out), "--prefix", f"commons-node-{self.version}-"], check=True)
 
     def qualify(self, **options):
-        node.qualify(self.out, VERSION, COMMIT, self.target, **options)
+        node.qualify(self.out, self.version, COMMIT, self.target, **options)
 
     def test_valid_host_archive_runs_both_versions(self):
         with patch.object(node.subprocess, "check_output",
@@ -172,7 +180,36 @@ class NodeArchiveChecks(unittest.TestCase):
         output = io.StringIO()
         with patch("sys.stdout", output):
             self.qualify()
-        self.assertIn("not run on this host", output.getvalue())
+        lines = output.getvalue().splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[0].startswith("NOT RUN on this host: stripping, static linkage and "
+                                            "--version"), lines)
+        self.assertTrue(lines[1].startswith("qualified without the run checks: "), lines)
+        self.assertFalse(any(line.startswith("qualified:") for line in lines), lines)
+
+    def test_long_version_worker_path_in_a_pax_record_qualifies(self):
+        # 13 characters take the worker's member name past ustar's 100 bytes,
+        # so the build's packer writes a PAX "path" record for it.
+        self.use("x86_64-unknown-linux-musl", version="0.10.0-beta.1")
+        with tarfile.open(self.out / f"{self.stem}.tar.gz") as bundle:
+            worker = bundle.getmembers()[-1]
+        self.assertGreater(len(worker.name.encode()), 100)
+        self.assertEqual(worker.pax_headers, {"path": f"{self.stem}/{node.WORKER}"})
+        with patch("sys.stdout", io.StringIO()):
+            self.qualify()
+
+    def test_pax_path_other_than_the_member_name_is_refused(self):
+        self.pack(pax=("cmn", {"path": f"{self.stem}/cmn-other"}))
+        with self.assertRaisesRegex(ValueError, "unexpected archive members/order"):
+            self.qualify()
+
+    def test_pax_record_other_than_path_is_refused(self):
+        for records in ({"comment": "x"}, {"path": f"{self.stem}/cmn", "comment": "x"},
+                        {"mtime": "1234"}):
+            with self.subTest(records=records):
+                self.pack(pax=("cmn", records))
+                with self.assertRaisesRegex(ValueError, "cmn has extended headers"):
+                    self.qualify()
 
     def test_member_set_follows_the_target(self):
         self.assertEqual(node.binaries("aarch64-apple-darwin"), ["cmn", "cmn-http"])
