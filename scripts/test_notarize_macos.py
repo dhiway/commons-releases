@@ -84,6 +84,28 @@ if command == "log":
 sys.exit(2)
 '''
 
+# A codesign that signs ad hoc whatever identity it is given, so release mode
+# can reach its signature checks without a real identity; and an xcrun that
+# fails, so nothing can reach Apple even if those checks were broken.
+AD_HOC_CODESIGN = r'''#!/bin/sh
+case " $* " in
+  *" --sign "*)
+    out=''
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --sign) out="$out --sign -"; shift 2; continue ;;
+        --timestamp) out="$out --timestamp=none" ;;
+        *) out="$out $1" ;;
+      esac
+      shift
+    done
+    # shellcheck disable=SC2086
+    exec /usr/bin/codesign $out ;;
+esac
+exec /usr/bin/codesign "$@"
+'''
+FAILING_XCRUN = "#!/bin/sh\necho \"stand-in xcrun: $*\" >> \"$FAKE_XCRUN_CALLS\"\nexit 99\n"
+
 CMNS_FIXTURE = '#include <stdio.h>\nint main(void) { puts("{\\"cmns\\":\\"' + VERSION + '\\"}"); return 0; }\n'
 
 
@@ -256,6 +278,89 @@ class Notarize(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "must say notarized true or false"):
                     self.qualify(allow_note=True)
 
+    def test_a_claim_of_notarisation_needs_an_accepted_submission(self):
+        result = self.notarize()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path = self.out / "NOTARIZATION.json"
+        record = json.loads(path.read_text())
+        for case, claim in {"status Invalid": dict(record, notarized=True, status="Invalid"),
+                            "no status": {k: v for k, v in dict(record, notarized=True).items()
+                                          if k != "status"}}.items():
+            with self.subTest(case=case):
+                path.write_text(json.dumps(dict(claim, team_id="TEST000000")))
+                with self.assertRaisesRegex(ValueError, "claims notarisation without an accepted "
+                                                        "submission"):
+                    self.qualify(allow_note=True, team_id="TEST000000")
+
+    def resign(self, binary, *arguments):
+        """Re-sign one binary of a dry run's output ad hoc and re-record it, so
+        that only the signature differs from what notarize-macos.sh makes."""
+        target = self.release / binary
+        subprocess.run(["codesign", "--force", "--timestamp=none", "--identifier",
+                        f"network.commons.{binary}", *arguments, "--sign", "-", str(target)],
+                       check=True, capture_output=True)
+        subprocess.run([sys.executable, str(SCRIPTS / "pack-release.py"), "repack", "--archive",
+                        str(self.out / self.name), "--from", str(self.release)], check=True)
+        subprocess.run([sys.executable, str(SCRIPTS / "pack-release.py"), "sums", "--out",
+                        str(self.out), "--prefix", f"{self.prefix}{VERSION}-"], check=True)
+        path = self.out / "NOTARIZATION.json"
+        record = json.loads(path.read_text())
+        text, _ = codesign(target)
+        cdhash = next(line[7:] for line in text.splitlines() if line.startswith("CDHash="))
+        record["sha256"] = cmns.digest(self.out / self.name)
+        record["binaries"][binary] = {"cdhash": cdhash, "sha256": cmns.digest(target)}
+        path.write_text(json.dumps(record))
+
+    def test_the_check_requires_the_hardened_runtime(self):
+        result = self.notarize()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        b = self.bins[-1]
+        entitlements = SCRIPTS / "entitlements" / f"{b}.plist"
+        self.resign(b, *(["--entitlements", str(entitlements)] if entitlements.exists() else []))
+        with self.assertRaisesRegex(ValueError, f"{b} is not signed with the hardened runtime"), \
+                patch("sys.stdout", io.StringIO()):
+            self.qualify(allow_note=True)
+
+    def test_the_check_requires_exactly_the_expected_entitlements(self):
+        plist = self.root / "entitlements.plist"
+        cases = {
+            # A binary that gets none is given cmn-http's.
+            self.bins[0]: {**cmns.expected_entitlements("cmn-http")},
+            # The last binary gets one key more than its own.
+            self.bins[-1]: {**cmns.expected_entitlements(self.bins[-1]),
+                            "com.apple.security.cs.disable-library-validation": True},
+        }
+        for b, entitlements in cases.items():
+            with self.subTest(binary=b, entitlements=sorted(entitlements)):
+                self.setUp()
+                result = self.notarize()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotEqual(entitlements, cmns.expected_entitlements(b))
+                with plist.open("wb") as stream:
+                    plistlib.dump(entitlements, stream)
+                self.resign(b, "--options", "runtime", "--entitlements", str(plist))
+                with self.assertRaisesRegex(ValueError, f"{b} has entitlements"), \
+                        patch("sys.stdout", io.StringIO()):
+                    self.qualify(allow_note=True)
+
+    def test_release_mode_refuses_an_ad_hoc_signature(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "codesign").write_text(AD_HOC_CODESIGN)
+        (tools / "xcrun").write_text(FAILING_XCRUN)
+        for tool in ("codesign", "xcrun"):
+            (tools / tool).chmod(0o755)
+        xcrun_calls = self.root / "xcrun-calls"
+        before = self.snapshot()
+        result = self.notarize("--identity", "TEST", "--team-id", "TEST000000",
+                               "--keychain-profile", "TEST", dry_run=False,
+                               PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
+                               FAKE_XCRUN_CALLS=str(xcrun_calls))
+        self.assert_unchanged(before, result)
+        self.assertIn("carries an ad-hoc signature; a release needs a Developer ID", result.stderr)
+        self.assertFalse(xcrun_calls.exists(), "nothing may be submitted")
+        self.assertEqual(list(self.out.glob("notarytool-*")), [])
+
     def test_a_team_id_asks_for_a_notarised_release(self):
         # Before signing there is no record; after a dry run it says false.
         # Either way --team-id refuses, where without it the check passes.
@@ -372,6 +477,44 @@ class Notarize(unittest.TestCase):
                 self.assertFalse(self.calls.exists(), "nothing may be submitted")
                 self.assertFalse((self.out / "NOTARIZATION.json").exists()
                                  and case != "a folder signed before")
+
+
+class RepackRefusals(unittest.TestCase):
+    """pack-release.py repack takes regular files only; pure Python, any host."""
+
+    def test_links_and_directories_are_refused(self):
+        def regular(name, data=b"x"):
+            member = tarfile.TarInfo(name)
+            member.size, member.mtime, member.mode = len(data), 1234, 0o755
+            return member, io.BytesIO(data)
+
+        def special(name, kind, link=""):
+            member = tarfile.TarInfo(name)
+            member.type, member.linkname, member.mtime, member.mode = kind, link, 1234, 0o755
+            return member, None
+
+        cases = {
+            "a symbolic link": special("s/cmn", tarfile.SYMTYPE, "../elsewhere"),
+            "a hard link": special("s/cmn", tarfile.LNKTYPE, "s/BUILD-INFO.json"),
+            "a directory": special("s/cmn", tarfile.DIRTYPE),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "from").mkdir()
+            (root / "from" / "cmn").write_bytes(b"signed")
+            for case, odd in cases.items():
+                with self.subTest(case=case):
+                    archive = root / "a.tar.gz"
+                    with tarfile.open(archive, "w:gz", format=tarfile.PAX_FORMAT) as bundle:
+                        bundle.addfile(*regular("s/BUILD-INFO.json", b"{}"))
+                        bundle.addfile(*odd)
+                    before = archive.read_bytes()
+                    result = subprocess.run([sys.executable, str(SCRIPTS / "pack-release.py"),
+                                             "repack", "--archive", str(archive), "--from",
+                                             str(root / "from")], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("holds an entry that is not a regular file", result.stderr)
+                    self.assertEqual(archive.read_bytes(), before)
 
 
 class NotarizeCmns(Notarize):
