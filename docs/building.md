@@ -416,23 +416,29 @@ It takes the `--out` folder of `build-cmns.sh` or `build-node.sh` for
    qualify (a missing or unexpected member or binary, an archive whose
    binaries are not those in `target/`, and for a release a `BUILD-INFO.json`
    note);
-2. signs a copy of each binary with
-   `codesign --force --options runtime --timestamp --identifier <name> --sign <identity>`,
+2. signs a copy of each binary, in a staging folder `notarize.XXXXXX` inside
+   `--out` that it removes when it ends, with
+   `codesign --force --options runtime --timestamp --identifier network.commons.<name> --sign <identity>`,
    with `scripts/entitlements/cmn-http.plist` for `cmn-http` only;
 3. verifies each signature strictly, and refuses one without the hardened
-   runtime, an ad-hoc one, one that is not a Developer ID Application
-   signature with a team identifier and a secure timestamp, and binaries of
-   two teams;
+   runtime, an ad-hoc one, and one that is not a Developer ID Application
+   signature of the team given as `--team-id` with a secure timestamp;
 4. zips them with `ditto`, runs `xcrun notarytool submit <zip>
    --keychain-profile <profile> --wait`, keeps notarytool's answer
    (`notarytool-submit-<time>.json`) and Apple's log (`notarytool log`,
    `notarytool-log-<id>.json`) in `--out`, and refuses any status but
    `Accepted` and a log whose ticket does not list each binary's
-   code-directory hash. Until then nothing in `--out` has changed;
-5. puts the signed binaries in `target/<target>/release/`, repacks the
-   archive with `pack-release.py repack` (the same members, order, modes,
-   owners and date; repacking unchanged binaries gives the same bytes),
-   rewrites `SHA256SUMS` and `assets.json`, and writes `NOTARIZATION.json`;
+   code-directory hash. Until this step passes, the build's archive,
+   `target/`, `SHA256SUMS` and `assets.json` are as the build left them;
+   only the staging folder, notarytool's answer and Apple's log have been
+   written in `--out`;
+5. repacks the archive from the signed copies with `pack-release.py repack`
+   (the same members, order, modes, owners and date; repacking unchanged
+   binaries gives the same bytes; the new archive replaces the old only once
+   it is completely written), then puts the signed binaries in
+   `target/<target>/release/`, rewrites `SHA256SUMS` and `assets.json`, and
+   writes `NOTARIZATION.json`. A failed repack leaves `target/` unsigned, so
+   a re-run works;
 6. runs the artifact check again, which now checks the signatures as well.
 
 A bare Mach-O binary cannot be stapled, so nothing is stapled: when a
@@ -496,25 +502,32 @@ of the shell's history.
 ```sh
 scripts/build-node.sh --src ../commons-node --commit <sha> --out dist/node-<sha>
 scripts/notarize-macos.sh --out dist/node-<sha> --component node \
-  --identity "Developer ID Application: <name> (<team id>)" --keychain-profile <profile>
+  --identity "Developer ID Application: <name> (<team id>)" \
+  --team-id <team id> --keychain-profile <profile>
 python3 scripts/check-node-artifacts.py --out dist/node-<sha> --version <version> \
   --commit <sha> --target aarch64-apple-darwin --team-id <team id>
 
 scripts/build-cmns.sh --src ../commons-node --commit <sha> --out dist/cmns-<sha>
 scripts/notarize-macos.sh --out dist/cmns-<sha> --component cmns \
-  --identity "Developer ID Application: <name> (<team id>)" --keychain-profile <profile>
+  --identity "Developer ID Application: <name> (<team id>)" \
+  --team-id <team id> --keychain-profile <profile>
 python3 scripts/check-cmns-artifacts.py --out dist/cmns-<sha> --version <version> \
   --commit <sha> --target aarch64-apple-darwin --team-id <team id>
 ```
 
-`--identity` also takes the identity's SHA-1 from `security find-identity`.
+`--identity` also takes the identity's SHA-1 from `security find-identity`;
+`--team-id` is the ten characters in its parentheses, and the script refuses a
+signature of any other team.
 `notarytool submit --wait` usually returns within minutes. The check, given
 `--team-id`, verifies each signature strictly, the hardened runtime, the
-entitlements, the Developer ID authority, the team and the secure timestamp,
-and that each binary is the one `NOTARIZATION.json` records; it says it did
+identifier, the entitlements, the Developer ID authority, the team and the
+secure timestamp, and that each binary is the one `NOTARIZATION.json`
+records; given `--team-id`, it refuses output with no `NOTARIZATION.json`
+saying `"notarized": true`; it says it did
 not check Apple's ticket, which only Gatekeeper's online check can. A run
-that stops after signing and before repacking (the machine stops) leaves
-`target/` changed and the archive not; build again.
+that stops between the repack and copying the signed binaries into `target/`
+(the machine stops) leaves the archive signed and `target/` not; the check
+then refuses the folder, so build again.
 
 ### The dry run
 

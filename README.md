@@ -58,7 +58,8 @@ owner has stored the notary credentials in the keychain:
 xcrun notarytool store-credentials <profile> --apple-id <Apple ID> \
   --team-id <team id> --password <app-specific password>
 scripts/notarize-macos.sh --out <build-node.sh --out> --component node \
-  --identity "Developer ID Application: <name> (<team id>)" --keychain-profile <profile>
+  --identity "Developer ID Application: <name> (<team id>)" \
+  --team-id <team id> --keychain-profile <profile>
 ```
 
 No real notarisation has run yet; the script is proved by an ad-hoc dry run.

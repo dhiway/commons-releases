@@ -46,7 +46,8 @@ STAND_IN = r'''#!/usr/bin/env python3
 # `log ID ... PATH`. It records each call in FAKE_NOTARY_CALLS, answers
 # FAKE_NOTARY_STATUS (default Accepted) and, for an accepted submission,
 # lists each file's code-directory hash in the log's ticketContents
-# (all zeros with FAKE_NOTARY_WRONG_CDHASH).
+# (all zeros with FAKE_NOTARY_WRONG_CDHASH). With FAKE_NOTARY_BREAK it
+# overwrites that file, so that a later step (the repack) fails.
 import json, os, subprocess, sys, tempfile
 from pathlib import Path
 command, rest = sys.argv[1], sys.argv[2:]
@@ -56,6 +57,8 @@ state = Path(os.environ["FAKE_NOTARY_CALLS"] + ".log")
 status = os.environ.get("FAKE_NOTARY_STATUS", "Accepted")
 ident = "00000000-0000-4000-8000-000000000139"
 if command == "submit":
+    if os.environ.get("FAKE_NOTARY_BREAK"):
+        Path(os.environ["FAKE_NOTARY_BREAK"]).write_bytes(b"not an archive")
     assert rest[1:] == ["--keychain-profile", rest[2], "--wait", "--output-format", "json"], rest
     tickets = []
     with tempfile.TemporaryDirectory() as unpacked:
@@ -206,7 +209,7 @@ class Notarize(unittest.TestCase):
         for b in self.bins:
             text, entitlements = codesign(self.release / b)
             self.assertRegex(text, r"flags=0x[0-9a-f]+\(adhoc,runtime\)")
-            self.assertIn(f"Identifier={b}\n", text)
+            self.assertIn(f"Identifier=network.commons.{b}\n", text)
             self.assertEqual(entitlements, cmns.expected_entitlements(b))
         record = json.loads((self.out / "NOTARIZATION.json").read_text())
         self.assertEqual((record["notarized"], record["mode"], record["status"], record["sha256"]),
@@ -246,6 +249,56 @@ class Notarize(unittest.TestCase):
         path.write_text(json.dumps(dict(record, binaries=changed)))
         with self.assertRaisesRegex(ValueError, "is not the one NOTARIZATION.json records"):
             self.qualify(allow_note=True)
+        # notarized must be a real boolean.
+        for value in (1, 0, "true", None):
+            with self.subTest(notarized=value):
+                path.write_text(json.dumps(dict(record, notarized=value)))
+                with self.assertRaisesRegex(ValueError, "must say notarized true or false"):
+                    self.qualify(allow_note=True)
+
+    def test_a_team_id_asks_for_a_notarised_release(self):
+        # Before signing there is no record; after a dry run it says false.
+        # Either way --team-id refuses, where without it the check passes.
+        for stage in ("unsigned", "dry run"):
+            with self.subTest(stage=stage):
+                if stage == "dry run":
+                    result = self.notarize()
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                with patch("sys.stdout", io.StringIO()):
+                    self.qualify(allow_note=True)
+                with self.assertRaisesRegex(ValueError, "asks for a notarised release"), \
+                        patch("sys.stdout", io.StringIO()):
+                    self.qualify(allow_note=True, team_id="TEST000000")
+
+    def test_the_signing_identifier_is_checked(self):
+        result = self.notarize()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = json.loads((self.out / "NOTARIZATION.json").read_text())
+        b = self.bins[-1]
+        args = ["--force", "--options", "runtime", "--timestamp=none", "--identifier", b, "--sign",
+                "-"]
+        if cmns.expected_entitlements(b):
+            args += ["--entitlements", str(SCRIPTS / "entitlements" / f"{b}.plist")]
+        subprocess.run(["codesign", *args, str(self.release / b)], check=True, capture_output=True)
+        with self.assertRaisesRegex(ValueError, f"{b} is signed as {b}, expected network.commons"):
+            cmns.check_signature(self.release / b, b, record, None)
+
+    def test_a_failed_repack_leaves_target_unsigned_and_a_rerun_works(self):
+        before = self.snapshot()
+        archive = self.out / self.name
+        result = self.notarize(FAKE_NOTARY_BREAK=str(archive))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("the repack failed", result.stderr)
+        for b in self.bins:
+            self.assertEqual((self.release / b).read_bytes(), before[b], f"{b} was replaced")
+        self.assertFalse((self.out / "NOTARIZATION.json").exists())
+        self.assertEqual(list(self.out.glob("notarize.*")), [])
+        self.assertEqual(list(self.out.glob("*.partial")), [])
+        archive.write_bytes(before[self.name])
+        self.calls.unlink()
+        result = self.notarize()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotEqual(archive.read_bytes(), before[self.name])
 
     def test_a_rejected_submission_changes_nothing(self):
         before = self.snapshot()
@@ -264,14 +317,23 @@ class Notarize(unittest.TestCase):
         before = self.snapshot()
         cases = {
             "an ad-hoc identity in release mode": (
-                ["--identity", "-", "--keychain-profile", "TEST"], False, {},
-                "an ad-hoc signature is not a release signature"),
+                ["--identity", "-", "--team-id", "TEST000000", "--keychain-profile", "TEST"],
+                False, {}, "an ad-hoc signature is not a release signature"),
             "a release without a profile": (
-                ["--identity", "TEST"], False, {}, "--keychain-profile are required"),
+                ["--identity", "TEST", "--team-id", "TEST000000"], False, {},
+                "--keychain-profile are required"),
+            "a release without a team": (
+                ["--identity", "TEST", "--keychain-profile", "TEST"], False, {},
+                "--team-id and --keychain-profile are required"),
+            "a team that is not a team identifier": (
+                ["--identity", "TEST", "--team-id", "test", "--keychain-profile", "TEST"],
+                False, {}, "--team-id must be the ten-character team identifier"),
             "the stand-in in release mode": (
-                ["--identity", "TEST", "--keychain-profile", "TEST"], False,
-                {"NOTARIZE_TEST_NOTARYTOOL": str(self.tool)}, "NOTARIZE_TEST_NOTARYTOOL is set"),
+                ["--identity", "TEST", "--team-id", "TEST000000", "--keychain-profile", "TEST"],
+                False, {"NOTARIZE_TEST_NOTARYTOOL": str(self.tool)},
+                "NOTARIZE_TEST_NOTARYTOOL is set"),
             "an identity in a dry run": (["--identity", "TEST"], True, {}, "leave out --identity"),
+            "a team in a dry run": (["--team-id", "TEST000000"], True, {}, "leave out --identity"),
         }
         for case, (arguments, dry_run, environment, message) in cases.items():
             with self.subTest(case=case):

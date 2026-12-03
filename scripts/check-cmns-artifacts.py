@@ -7,11 +7,12 @@
 When DIR holds NOTARIZATION.json, which notarize-macos.sh writes after it
 signs the binaries, it also checks the signatures (check_signature below):
 always that each signature verifies strictly, has the hardened runtime, the
-entitlements of scripts/entitlements/ and the code-directory hash the record
-names; for a release (notarized true) also that it is a Developer ID
+identifier network.commons.<binary>, the entitlements of scripts/entitlements/
+and the code-directory hash the record names; for a release (notarized true) also that it is a Developer ID
 Application signature of TEAM with a secure timestamp. It prints a NOT CHECKED
 line for what it cannot check: Apple's acceptance (a bare binary carries no
-stapled ticket) and, for a dry run, the identity.
+stapled ticket) and, for a dry run, the identity. Given --team-id, it refuses
+output with no NOTARIZATION.json saying notarized true.
 """
 
 import argparse
@@ -86,7 +87,7 @@ def signing_claim(out, component, name, sha256, target, binaries):
     if not path.exists():
         return None
     claim = json.loads(path.read_text())
-    require(isinstance(claim, dict) and claim.get("notarized") in (True, False),
+    require(isinstance(claim, dict) and isinstance(claim.get("notarized"), bool),
             f"{NOTARIZATION} must say notarized true or false")
     require(target.endswith("-apple-darwin"), f"{NOTARIZATION} beside a non-macOS archive")
     for key, value in {"component": component, "target": target, "archive": name,
@@ -140,6 +141,9 @@ def check_signature(binary, name, claim, team_id):
     require(entitlements == expected_entitlements(name),
             f"{name} has entitlements {sorted(entitlements)}, expected "
             f"{sorted(expected_entitlements(name))}")
+    identifier = f"network.commons.{Path(name).name}"
+    require(details.get("Identifier") == identifier,
+            f"{name} is signed as {details.get('Identifier')}, expected {identifier}")
     require(details.get("CDHash") == claim["binaries"][name].get("cdhash"),
             f"{name}'s signature is not the one {NOTARIZATION} records")
     if not claim["notarized"]:
@@ -153,6 +157,10 @@ def check_signature(binary, name, claim, team_id):
 
 
 def check_claim_team(claim, team_id):
+    if team_id:
+        require(claim is not None and claim["notarized"] is True,
+                f"--team-id {team_id} asks for a notarised release, but there is no "
+                f"{NOTARIZATION} saying notarized true")
     if claim and claim["notarized"]:
         require(team_id, f"{NOTARIZATION} claims notarisation: give --team-id to check it against")
         require(claim.get("team_id") == team_id,

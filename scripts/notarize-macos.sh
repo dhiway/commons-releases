@@ -2,7 +2,7 @@
 # Signs and notarises the macOS binaries of a finished build, then repacks.
 #
 #   scripts/notarize-macos.sh --out DIR --component cmns|node \
-#     --identity IDENTITY --keychain-profile PROFILE
+#     --identity IDENTITY --team-id TEAM --keychain-profile PROFILE
 #   scripts/notarize-macos.sh --out DIR --component cmns|node --dry-run
 #
 # --out               the --out folder of build-cmns.sh or build-node.sh for
@@ -12,6 +12,8 @@
 # --identity          the Developer ID Application identity to sign with: its
 #                     name as `security find-identity -v -p codesigning` shows
 #                     it, or its SHA-1
+# --team-id           the identity's ten-character team identifier; every
+#                     signature must carry exactly this team
 # --keychain-profile  the notarytool keychain profile holding the notary
 #                     credentials, which the owner stores once (docs/building.md)
 # --dry-run           sign ad hoc and submit to the stand-in notarytool named by
@@ -29,23 +31,25 @@
 #    archive whose binaries are not the ones in target/, and in release mode a
 #    BUILD-INFO note;
 # 2. copies the binaries to a temporary folder in --out and signs each with
-#    `codesign --force --options runtime --timestamp --identifier NAME --sign
-#    IDENTITY`, adding scripts/entitlements/NAME.plist where one exists (only
+#    `codesign --force --options runtime --timestamp --identifier
+#    network.commons.NAME --sign IDENTITY`, adding scripts/entitlements/NAME.plist where one exists (only
 #    cmn-http has one; its header says why);
 # 3. verifies each signature (`codesign --verify --strict`) and its hardened
 #    runtime flag, and in release mode refuses an ad-hoc signature or any
-#    other than a Developer ID Application one with a team identifier and a
-#    secure timestamp, and binaries signed by different teams;
+#    other than a Developer ID Application one of --team-id with a secure
+#    timestamp;
 # 4. zips them with ditto, submits with `notarytool submit ZIP
 #    --keychain-profile PROFILE --wait`, saves notarytool's answer and Apple's
 #    log (`notarytool log`) in --out as notarytool-submit-<time>.json and
 #    notarytool-log-<id>.json, and refuses any status but Accepted and a log
 #    whose ticket does not list each binary's code-directory hash;
-# 5. puts the signed binaries in target/<target>/release/, repacks the archive
-#    with pack-release.py (same members, order, modes and date; the archive
-#    stays deterministic), rewrites SHA256SUMS and assets.json from it, and
+# 5. repacks the archive from the signed copies with pack-release.py (same
+#    members, order, modes and date; the archive stays deterministic, and is
+#    replaced only once the new one is written), then puts the signed binaries
+#    in target/<target>/release/, rewrites SHA256SUMS and assets.json, and
 #    writes NOTARIZATION.json: notarized true or false, the archive and its
-#    SHA-256, the submission, the team and each binary's hash;
+#    SHA-256, the submission, the team and each binary's hash. A failed repack
+#    leaves target/ unsigned and the archive as it was, so a re-run works;
 # 6. runs the artifact check again, which now checks the signatures too.
 #
 # Bare Mach-O binaries cannot be stapled, so nothing is stapled: Gatekeeper
@@ -62,12 +66,13 @@ die() { echo "$NAME: $*" >&2; exit 1; }
 
 case "${1:-}" in -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;; esac
 
-OUT='' COMPONENT='' IDENTITY='' PROFILE='' DRY_RUN=0
+OUT='' COMPONENT='' IDENTITY='' TEAM_ID='' PROFILE='' DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT=${2:?}; shift 2 ;;
     --component) COMPONENT=${2:?}; shift 2 ;;
     --identity) IDENTITY=${2:?}; shift 2 ;;
+    --team-id) TEAM_ID=${2:?}; shift 2 ;;
     --keychain-profile) PROFILE=${2:?}; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     *) die "unknown argument $1" ;;
@@ -83,13 +88,15 @@ case "$COMPONENT" in
   *) die "--component must be cmns or node" ;;
 esac
 if [ "$DRY_RUN" = 1 ]; then
-  [ -z "$IDENTITY" ] || die "--dry-run signs ad hoc; leave out --identity"
+  [ -z "$IDENTITY" ] && [ -z "$TEAM_ID" ] || die "--dry-run signs ad hoc; leave out --identity and --team-id"
   [ -n "${NOTARIZE_TEST_NOTARYTOOL:-}" ] || die "--dry-run needs NOTARIZE_TEST_NOTARYTOOL, a stand-in notarytool"
   IDENTITY=- PROFILE=${PROFILE:-TEST} NOTARYTOOL=("$NOTARIZE_TEST_NOTARYTOOL")
   CHECK_MODE=(--allow-note) TIMESTAMP=--timestamp=none
 else
   [ -z "${NOTARIZE_TEST_NOTARYTOOL:-}" ] || die "NOTARIZE_TEST_NOTARYTOOL is set; a release is notarised by Apple only"
-  [ -n "$IDENTITY" ] && [ -n "$PROFILE" ] || die "--identity and --keychain-profile are required (or --dry-run)"
+  [ -n "$IDENTITY" ] && [ -n "$TEAM_ID" ] && [ -n "$PROFILE" ] \
+    || die "--identity, --team-id and --keychain-profile are required (or --dry-run)"
+  [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || die "--team-id must be the ten-character team identifier"
   [ "$IDENTITY" != - ] || die "an ad-hoc signature is not a release signature; name a Developer ID Application identity"
   NOTARYTOOL=(xcrun notarytool) CHECK_MODE=() TIMESTAMP=--timestamp
 fi
@@ -126,11 +133,10 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir "$STAGE/$STEM"
 
 # Sign, then read each signature back.
-TEAM=''
 for b in "${BINS[@]}"; do
   f="$STAGE/$STEM/$b"
   cp "$REL/$b" "$f"
-  args=(--force --options runtime "$TIMESTAMP" --identifier "$b" --sign "$IDENTITY")
+  args=(--force --options runtime "$TIMESTAMP" --identifier "network.commons.$b" --sign "$IDENTITY")
   [ ! -f "$SCRIPTS/entitlements/$b.plist" ] || args+=(--entitlements "$SCRIPTS/entitlements/$b.plist")
   codesign "${args[@]}" "$f" || die "codesign could not sign $b"
   codesign --verify --strict "$f" || die "the signature of $b does not verify"
@@ -146,9 +152,7 @@ for b in "${BINS[@]}"; do
       *) die "$b is not signed with a Developer ID Application identity (its first authority is '${first:-none}')" ;;
     esac
     team=$(sed -n 's/^TeamIdentifier=//p' <<<"$details")
-    case "$team" in ''|'not set') die "$b's signature has no team identifier" ;; esac
-    [ -z "$TEAM" ] || [ "$TEAM" = "$team" ] || die "$b is signed by another team than ${BINS[0]}"
-    TEAM=$team
+    [ "$team" = "$TEAM_ID" ] || die "$b is signed by team '${team:-none}', not --team-id $TEAM_ID"
     grep -q '^Timestamp=' <<<"$details" || die "$b's signature has no secure timestamp"
   fi
 done
@@ -189,15 +193,17 @@ for name, cdhash in zip(pairs[::2], pairs[1::2]):
         sys.exit(f"{name} (code-directory hash {cdhash or 'unknown'}) is not in the ticket")
 EOF
 
-# Repack from the signed binaries and record what was done.
+# Repack from the signed copies; only then replace the build's binaries, so
+# a failed repack leaves target/ and the archive as the build left them.
+NOTE=()
+[ "$DRY_RUN" = 0 ] || NOTE=(--note "dry run of notarize-macos.sh: signed ad hoc, not notarised; not a release")
+python3 "$SCRIPTS/pack-release.py" repack --archive "$OUT/$FILE" --from "$STAGE/$STEM" ${NOTE[@]+"${NOTE[@]}"} \
+  || die "the repack failed (above); target/ still holds the unsigned binaries and nothing was recorded"
 for b in "${BINS[@]}"; do
   cp "$STAGE/$STEM/$b" "$REL/$b"
 done
-NOTE=()
-[ "$DRY_RUN" = 0 ] || NOTE=(--note "dry run of notarize-macos.sh: signed ad hoc, not notarised; not a release")
-python3 "$SCRIPTS/pack-release.py" repack --archive "$OUT/$FILE" --from "$REL" ${NOTE[@]+"${NOTE[@]}"}
 python3 "$SCRIPTS/pack-release.py" sums --out "$OUT" --prefix "$PREFIX$VERSION-"
-python3 - "$OUT" "$COMPONENT" "$TARGET" "$FILE" "$DRY_RUN" "$ID" "$STATUS" "$TEAM" \
+python3 - "$OUT" "$COMPONENT" "$TARGET" "$FILE" "$DRY_RUN" "$ID" "$STATUS" "$TEAM_ID" \
   "$(basename "$LOG")" "${CDHASHES[@]}" <<'EOF'
 import hashlib, json, sys
 from pathlib import Path
@@ -217,7 +223,7 @@ EOF
 
 echo "$NAME: checking the repacked $FILE"
 FINAL=()
-[ "$DRY_RUN" = 1 ] || FINAL=(--team-id "$TEAM")
+[ "$DRY_RUN" = 1 ] || FINAL=(--team-id "$TEAM_ID")
 "${CHECK[@]}" ${CHECK_MODE[@]+"${CHECK_MODE[@]}"} ${FINAL[@]+"${FINAL[@]}"} \
   || die "the signed output does not qualify (above); do not publish it"
 if [ "$DRY_RUN" = 1 ]; then

@@ -26,7 +26,8 @@ base name in DIR. BUILD-INFO.json keeps its bytes, unless --note is given:
 then it is rewritten as `pack` writes it, with TEXT as "note" (appended, after
 "; ", to a note it already has). It refuses an archive with any entry that is
 not a regular file, and a member with no file in DIR. Repacking with unchanged
-files gives the archive back byte for byte.
+files gives the archive back byte for byte. The new archive replaces the old
+one only once it is completely written.
 """
 
 import argparse
@@ -53,8 +54,10 @@ def write(path, entries, epoch):
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
         for name, data, mode in entries:
             entry(tar, name, data, mode, epoch)
-    with open(path, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
+    partial = f"{path}.partial"
+    with open(partial, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
         gz.write(raw.getvalue())
+    os.replace(partial, path)
 
 
 def info_bytes(meta):
