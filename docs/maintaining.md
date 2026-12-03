@@ -17,16 +17,16 @@ and it never uses the network.
 
 | Path | What it is |
 |---|---|
-| `<channel>/manifest.json` | The channel's manifest, schema 1 ([docs/manifest.md](manifest.md)). |
-| `<channel>/manifest.json.sig` | Its detached OpenSSH signature ([docs/signing.md](signing.md)). |
+| `<channel>/manifest.json` | The channel's manifest, schema 1 ([manifest.md](manifest.md)). |
+| `<channel>/manifest.json.sig` | Its detached OpenSSH signature ([signing.md](signing.md)). |
 | `keys/<channel>-<n>.pub` | The public keys clients trust for a channel ([keys/README.md](../keys/README.md)). |
 | `examples/` | One example manifest per channel (`dev`, `beta`, `stable`); not live, never signed. |
 | `schema/manifest.schema.json` | The manifest's JSON Schema. |
 | `verifier/` | `commons-release-verify`: the offline verifier, a Rust library and command. |
-| `scripts/build-cmns.sh` | The release build of `cmns` archives ([docs/building.md](building.md)). |
-| `scripts/build-node.sh` | The release build of node archives: `cmn`, `cmn-http` and, on x86-64 Linux, the workbook worker ([docs/building.md](building.md#the-node-archive)). |
+| `scripts/build-cmns.sh` | The release build of `cmns` archives ([building.md](building.md)). |
+| `scripts/build-node.sh` | The release build of node archives: `cmn`, `cmn-http` and, on x86-64 Linux, the workbook worker ([building.md](building.md#the-node-archive)). |
 | `scripts/release-build-lib.sh`, `scripts/pack-release.py` | The build and packing steps the two build scripts share; `pack-release.py repack` also repacks after signing. |
-| `scripts/notarize-macos.sh` | Signs a macOS build's binaries with the Developer ID identity and the hardened runtime, has Apple notarise them, and repacks ([docs/building.md](building.md#signing-and-notarising-the-macos-binaries)). |
+| `scripts/notarize-macos.sh` | Signs a macOS build's binaries with the Developer ID identity and the hardened runtime, has Apple notarise them, and repacks ([building.md](building.md#signing-and-notarising-the-macos-binaries)). |
 | `scripts/entitlements/cmn-http.plist` | `cmn-http`'s one entitlement under the hardened runtime, which wasmtime needs. |
 | `scripts/check-release-profile.py`, `scripts/check-stripped.sh` | The release-profile and stripped-binary checks `build-cmns.sh` runs. |
 | `scripts/check-cmns-artifacts.py` | Native archive qualification: metadata, checksums, architecture, static Linux linkage, stripping and binary version. |
@@ -92,7 +92,7 @@ downgraded. A set without a format change keeps the data directory
 - Each channel has two key slots, the key in use and the next one, so a key can
   be rotated or replaced without stranding clients.
 
-The exact commands are in [docs/signing.md](signing.md).
+The exact commands are in [signing.md](signing.md).
 
 ## Verifying a manifest
 

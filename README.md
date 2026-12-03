@@ -25,6 +25,7 @@ curl -LO https://github.com/dhiway/commons-releases/releases/download/v0.9.49/cm
 curl -LO https://github.com/dhiway/commons-releases/releases/download/v0.9.49/SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
 tar -xzf cmns-0.9.49-aarch64-apple-darwin.tar.gz
+sudo mkdir -p /usr/local/bin
 sudo install -m 755 cmns-0.9.49-aarch64-apple-darwin/cmns /usr/local/bin/cmns
 ```
 
@@ -63,12 +64,13 @@ examples use `~/commons-node`:
 
 ```sh
 ~/.local/share/commons/node/current/cmn init --data-dir ~/commons-node
-cmns node start --data-dir ~/commons-node
-cmns node stop  --data-dir ~/commons-node
+cmns node start --data-dir ~/commons-node     # start it
+cmns node stop  --data-dir ~/commons-node     # stop it when you want
 ```
 
-`init` asks a few questions, including how to protect the node's key. Keep the
-data folder: it holds the node's identity.
+`init` asks a few questions, including how to protect the node's key. When it
+finishes it suggests `cmn node start`; use `cmns node start --data-dir ...` as
+above instead. Keep the data folder: it holds the node's identity.
 
 To have the node start at login and restart if it fails, install it with a
 per-user service once the data folder exists (a LaunchAgent on macOS, a
@@ -76,12 +78,15 @@ systemd user unit on Linux):
 
 ```sh
 cmns node install --data-dir ~/commons-node
-cmns node service remove      # removes the service; the node and its data stay
+cmns node service remove      # stops the node and removes its service; the installed node and its data stay
 ```
+
+On Linux the service stops when you log out unless lingering is on;
+`cmns node install` tells you and prints the command that turns it on.
 
 > **Known rough edge in 0.9.49.** Creating the node means calling `cmn` by its
 > full path, as above, and `cmns node install` without `--service none` or
-> `--data-dir` refuses. The next beta is planned to add `cmns node init` and a
+> `--data-dir` refuses. A later beta is planned to add `cmns node init` and a
 > default data folder, so that the first run is `cmns node install`,
 > `cmns node init`, `cmns node start`.
 
@@ -89,8 +94,18 @@ cmns node service remove      # removes the service; the node and its data stay
 
 ```sh
 cmns update check     # exit 0: current; exit 10: an update is available
-cmns update apply     # updates cmns itself and keeps the previous version
+cmns update apply     # installs the newest cmns and keeps the previous one
 ```
+
+`cmns update apply` puts the new `cmns` in
+`~/.local/share/commons/cmns/current/`. It does not replace the copy in
+`/usr/local/bin`. To run the new version, put that folder at the front of your
+`PATH`, as the command prints, or install the new release the way you installed
+this one. Until you do, `cmns --version` still shows the old version even
+though `cmns update check` reports the new one as installed.
+
+Updating an installed node is not in this beta; `cmns update apply` updates
+only `cmns`.
 
 ## What `cmns` checks before it installs anything
 
@@ -106,12 +121,13 @@ install and update it:
    seen;
 4. downloads each file and checks its size and SHA-256 against the manifest.
 
-If any step fails, `cmns` exits with code 20, says which check failed, and
-changes nothing.
+If a check in steps 2 to 4 fails, `cmns` exits with code 20, says which check
+failed, and changes nothing.
 
-Exit codes are the same across `cmns`: `0` done, `10` an update is available,
-`20` a verification failed, `30` refused (the message says why), `1` anything
-else, such as no network.
+`cmns update` and `cmns node install` exit with `0` done, `10` an update is
+available, `20` a verification failed, `30` refused (the message says why), `1`
+anything else, such as no network. A mistyped command exits `2`, and
+`cmns node start` and `stop` return the node's own exit code.
 
 ## Good to know
 
@@ -123,7 +139,7 @@ else, such as no network.
   Your node's data is wherever you gave `--data-dir`.
 - **macOS and Gatekeeper.** Files fetched with `curl` or by `cmns` run without
   a prompt. A file saved by a web browser is checked with Apple online the
-  first time it runs.
+  first time it runs (not yet tested).
 - **Homebrew** and other package managers are not available yet.
 
 ## Problems and questions
