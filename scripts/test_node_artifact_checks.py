@@ -34,8 +34,12 @@ FIXTURE = r'''#include <libgen.h>
 #include <stdio.h>
 #include <string.h>
 #include "v.h"
+#ifndef LEAK
+#define LEAK ""
+#endif
 int main(int c, char **v) {
   if (c == 2 && !strcmp(v[1], "--version")) { printf("%s %s (%s)\n", basename(v[0]), VERSION, COMMIT); return 0; }
+  if (c == 2 && !strcmp(v[1], "--leak")) { puts(LEAK); return 0; }
   return 1;
 }
 '''
@@ -280,6 +284,8 @@ case "$1" in
     esac
     commit=$(git -C "$crate" rev-parse HEAD 2>/dev/null || tr -d '[:space:]' < "$crate/SOURCE_COMMIT")
     printf '#define VERSION "%s"\n#define COMMIT "%s"\n' "$(cat VERSION)" "$commit" > "$CARGO_TARGET_DIR/fixture-$p/v.h"
+    # A build path the compiler failed to remap, when the test asks for one.
+    [ -z "${FIXTURE_LEAK:-}" ] || printf '#define LEAK "%s"\n' "$FIXTURE_LEAK" >> "$CARGO_TARGET_DIR/fixture-$p/v.h"
     cp "$FIXTURE_C" "$CARGO_TARGET_DIR/fixture-$p/fixture.c"
     for b in $bins; do
       cc $FIXTURE_CFLAGS -O1 "$CARGO_TARGET_DIR/fixture-$p/fixture.c" -o "$out/$b"
@@ -334,15 +340,15 @@ class BuildNodeScript(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.src), "rev-parse", "HEAD"], check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def build(self):
-        environment = clean_environment(
+    def build(self, out=None, **extra):
+        environment = clean_environment(**extra,
             PATH=f"{self.tools}{os.pathsep}{os.environ['PATH']}",
             CARGO_HOME=str(self.root / "cargo-home"),
             FIXTURE_C=str(self.tools / "fixture.c"),
             FIXTURE_CFLAGS="-static" if node.platform.system() == "Linux" else "",
             CC_x86_64_unknown_linux_musl="cc", CC_aarch64_unknown_linux_musl="cc")
         return subprocess.run(["bash", str(SCRIPTS / "build-node.sh"), "--src", str(self.src),
-                               "--commit", "HEAD", "--out", str(self.root / "dist/out")],
+                               "--commit", "HEAD", "--out", str(out or self.root / "dist/out")],
                               env=environment, capture_output=True, text=True)
 
     def test_builds_an_archive_the_check_qualifies(self):
@@ -355,6 +361,22 @@ class BuildNodeScript(unittest.TestCase):
         with tarfile.open(out / f"commons-node-{VERSION}-{HOST}.tar.gz") as bundle:
             info = json.load(bundle.extractfile(f"commons-node-{VERSION}-{HOST}/BUILD-INFO.json"))
         self.assertEqual(info["commit"], commit)
+
+    def test_refuses_a_binary_naming_out_by_either_path(self):
+        # --out is reached through a symbolic link, as /tmp is on a Mac. Cargo
+        # canonicalises a path dependency, so a leaked path can be the
+        # resolved form; one written through the link is the given form.
+        self.source()
+        (self.root / "real").mkdir()
+        (self.root / "link").symlink_to(self.root / "real")
+        given = self.root / "link"
+        resolved = Path(os.path.realpath(given))
+        for n, base in enumerate((given, resolved)):
+            with self.subTest(path=str(base)):
+                out = given / f"out{n}"
+                result = self.build(out=out, FIXTURE_LEAK=f"{base}/out{n}/src/crates/client/src/lib.rs")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"binary still names {base}/out{n}/", result.stderr)
 
     def test_refuses_a_tree_whose_commit_files_are_not_filled(self):
         self.source(export_subst=False)

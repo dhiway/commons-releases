@@ -46,7 +46,13 @@ It signs nothing. The signer checks `SHA256SUMS` and signs the manifest
 - A non-empty `--out`.
 
 It builds the commit's tree from `git archive`, never the working tree, with
-`--locked`. It remaps the build paths so that the binary does not embed them.
+`--locked`. It remaps the build paths so that the binary does not embed them:
+the exported tree, the target directory (build scripts generate sources
+there; cranelift's reach `cmn-http`), the Cargo home and the toolchain. It
+remaps `--out`'s physical path, symbolic links resolved, because cargo
+canonicalises a path dependency's location (`cmn-http` reaches
+`crates/client` through `../../`), and on a Mac `/tmp` is a link to
+`/private/tmp`; the leak check searches for both forms of `--out`.
 It sets `GIT_CEILING_DIRECTORIES` to `--out`, so a crate's build script that
 asks `git rev-parse HEAD` for its commit finds no repository, even when
 `--out` lies inside one (such as `dist/` in this repository, which would

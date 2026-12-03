@@ -58,8 +58,12 @@ release_env_guard() {
 }
 
 # Exports COMMIT's tree to $OUT/src and checks the release profile of each
-# workspace named (relative to the tree; "." for the root). Sets SHA, EPOCH
-# and OUT (absolute). Sets GIT_CEILING_DIRECTORIES so that a build script's
+# workspace named (relative to the tree; "." for the root). Sets SHA and
+# EPOCH. Sets OUT to --out's physical path (symbolic links resolved: cargo
+# canonicalises a path dependency's location, so a remap of the logical path
+# would miss it; /tmp on a Mac is a link to /private/tmp) and OUT_GIVEN to
+# its logical one, which the binary check searches for too. Sets
+# GIT_CEILING_DIRECTORIES so that a build script's
 # `git rev-parse HEAD` cannot find a repository that encloses --out (for
 # example dist/ inside this repository) and name its commit instead of the
 # exported one; the build scripts then read SOURCE_COMMIT, which `git archive`
@@ -69,7 +73,8 @@ release_export() {
   EPOCH=$(git -C "$SRC" show -s --format=%ct "$SHA")
   mkdir -p "$OUT"
   [ -z "$(ls -A "$OUT")" ] || die "$OUT is not empty"
-  OUT=$(cd "$OUT" && pwd)
+  OUT_GIVEN=$(cd "$OUT" && pwd)
+  OUT=$(cd "$OUT" && pwd -P)
   mkdir "$OUT/src"
   git -C "$SRC" archive --format=tar "$SHA" | tar -x -C "$OUT/src"
   local ws
@@ -82,15 +87,18 @@ release_export() {
 }
 
 # Points cargo at $OUT/target and keeps build paths out of the binary: the
-# exported tree becomes $1, the Cargo home /cargo, the toolchain /rust. The
+# exported tree becomes $1, the target directory /build/target (build
+# scripts generate sources there, in OUT_DIR; cranelift's carry panic
+# locations into cmn-http), the Cargo home /cargo, the toolchain /rust. The
 # separator is 0x1f, so paths with spaces survive. The sysroot is remapped
 # too: with rust-src installed, the standard library's panic locations name
 # the toolchain's directory. On a Mac, also sets DYLD_FALLBACK_LIBRARY_PATH
 # for rust-objcopy's libLLVM.dylib (build-cmns.sh's header). Sets RUSTC_V.
 release_env() {
   export CARGO_TARGET_DIR="$OUT/target"
-  CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s' \
+  CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s\037%s' \
     "--remap-path-prefix=$OUT/src=$1" \
+    "--remap-path-prefix=$OUT/target=/build/target" \
     "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
     "--remap-path-prefix=$(rustc --print sysroot)=/rust")
   export CARGO_ENCODED_RUSTFLAGS
@@ -129,13 +137,14 @@ release_build() {
 }
 
 # release_check_binary BIN LABEL: a built binary must exist, be stripped (read
-# from the binary itself) and not name --out or $HOME (a build path that was
-# not remapped). LABEL names it in messages ("the LABEL binary").
+# from the binary itself) and not name --out (as given or resolved) or $HOME
+# (a build path that was not remapped). LABEL names it in messages ("the
+# LABEL binary").
 release_check_binary() {
   local bin=$1 label=$2 p
   [ -x "$bin" ] || die "no binary at $bin"
   "$SCRIPTS/check-stripped.sh" "$bin" || die "the $label binary is not stripped; the release profile was not applied"
-  for p in "$OUT/" "$HOME/"; do
+  for p in "$OUT/" "$OUT_GIVEN/" "$HOME/"; do
     ! LC_ALL=C grep -qaF "$p" "$bin" || die "the $label binary still names $p (a build path was not remapped)"
   done
 }
