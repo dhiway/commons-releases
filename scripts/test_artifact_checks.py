@@ -261,7 +261,7 @@ class ArtifactChecks(unittest.TestCase):
     def test_builder_profile_matches_verifier(self):
         repository = SCRIPTS.parent
         self.assertIn(f'PROFILE_LINE="{artifacts.PROFILE}"',
-                      (SCRIPTS / "build-cmns.sh").read_text())
+                      (SCRIPTS / "release-build-lib.sh").read_text())
         self.assertIn(f'RELEASE_PROFILE: &str = "{artifacts.PROFILE}";',
                       (repository / "verifier/src/manifest.rs").read_text())
 

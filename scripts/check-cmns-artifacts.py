@@ -32,7 +32,8 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def check_binary(binary, target, version):
+def check_header(binary, target):
+    """The binary's format and architecture are the target's; read, never run."""
     with binary.open("rb") as stream:
         header = stream.read(32)
     if target == "aarch64-apple-darwin":
@@ -45,10 +46,20 @@ def check_binary(binary, target, version):
                 "expected a little-endian 64-bit ELF")
         kind, machine = struct.unpack_from("<HH", header, 16)
         require(machine == 62 and kind in (2, 3), "expected an x86_64 ELF executable")
+
+
+def check_native(binary, target):
+    """The format, then static Linux linkage and stripping, with the host's tools."""
+    check_header(binary, target)
+    if target != "aarch64-apple-darwin":
         for arguments, forbidden in ((["-lW"], "INTERP"), (["-dW"], "(NEEDED)")):
             output = subprocess.check_output(["readelf", *arguments, str(binary)], text=True)
             require(forbidden not in output, f"musl artifact has dynamic dependency: {forbidden}")
     subprocess.run(["bash", str(SCRIPTS / "check-stripped.sh"), str(binary)], check=True)
+
+
+def check_binary(binary, target, version):
+    check_native(binary, target)
     reported = json.loads(subprocess.check_output([str(binary), "version"], text=True))
     require(reported.get("cmns") == version, "binary version differs from requested version")
 

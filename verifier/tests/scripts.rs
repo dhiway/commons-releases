@@ -5,8 +5,9 @@
 //! - `check-stripped.sh` reads the binary, not cargo's output;
 //! - `sign-manifest.sh` handles a key rotation's three key files, refuses a
 //!   sequence that was not raised and accepts relative paths.
-//! - Python suites qualify native artifact fixtures and exercise the existing
-//!   verifier with disposable TEST keys and full, partial and absent assets.
+//! - Python suites qualify native artifact fixtures, run `build-node.sh` end
+//!   to end with a stand-in `cargo`, and exercise the existing verifier with
+//!   disposable TEST keys and full, partial and absent assets.
 //!
 //! They need `python3` (3.11 or later), `git`, `ssh-keygen`, `cc` and `strip`,
 //! and on a Mac `otool` and `nm`, on Linux `readelf`. A missing tool fails a
@@ -34,6 +35,18 @@ fn cheap_artifact_qualification_regressions() {
         .args(["discover", "-s"])
         .arg(scripts())
         .args(["-p", "test_artifact_checks.py", "-v"])
+        .env("PYTHONDONTWRITEBYTECODE", "1"));
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn node_archive_build_and_qualification_regressions() {
+    let (code, out) = run(Command::new("python3")
+        .arg("-m")
+        .arg("unittest")
+        .args(["discover", "-s"])
+        .arg(scripts())
+        .args(["-p", "test_node_artifact_checks.py", "-v"])
         .env("PYTHONDONTWRITEBYTECODE", "1"));
     assert_eq!(code, 0, "{out}");
 }

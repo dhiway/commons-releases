@@ -24,7 +24,7 @@ Set these variables on each native worker; use fresh output directories:
 
 ```sh
 RELEASES=/absolute/path/to/reviewed/commons-releases
-CLI=/absolute/path/to/commons-cli
+CLI=/absolute/path/to/commons-node   # cmns is its crate crates/cmns
 CLI_SHA=REPLACE_WITH_FINAL_40_HEX_CLI_COMMIT
 VERSION=REPLACE_WITH_MATCHING_NODE_AND_CLI_BETA_VERSION
 OUT=/absolute/path/to/new/output
@@ -163,5 +163,10 @@ Proposed bounded implementation after approval:
    outputs and qualify on the native worker. This needs a services review,
    final dependency SHAs, Linux musl proof, and the macOS/notarisation decision.
 
-No node packager, collector change, real signing, AWS launch or publication
-is implemented by this lane.
+Steps 1 and 2 now exist as `scripts/build-node.sh` and
+`scripts/check-node-artifacts.py` (T320.123; see building.md, "The node
+archive"), to the archive contract of the 2026-12-03 cmns node-install design:
+`cmn` and `cmn-http` from one commit, plus the workbook worker on x86-64
+Linux. Steps 3 and 4, the services collector change, the Linux musl proof and
+the macOS notarisation decision remain open. No real signing, AWS launch or
+publication was done.

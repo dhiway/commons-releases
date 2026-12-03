@@ -22,9 +22,12 @@ and it never uses the network.
 | `schema/manifest.schema.json` | The manifest's JSON Schema. |
 | `verifier/` | `commons-release-verify`: the offline verifier, a Rust library and command. |
 | `scripts/build-cmns.sh` | The release build of `cmns` archives ([docs/building.md](docs/building.md)). |
+| `scripts/build-node.sh` | The release build of node archives: `cmn`, `cmn-http` and, on x86-64 Linux, the workbook worker ([docs/building.md](docs/building.md#the-node-archive)). |
+| `scripts/release-build-lib.sh`, `scripts/pack-release.py` | The build and packing steps the two build scripts share. |
 | `scripts/check-release-profile.py`, `scripts/check-stripped.sh` | The release-profile and stripped-binary checks `build-cmns.sh` runs. |
 | `scripts/check-cmns-artifacts.py` | Native archive qualification: metadata, checksums, architecture, static Linux linkage, stripping and binary version. |
-| `scripts/test_artifact_checks.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact regressions and an offline manifest exercise with temporary TEST keys. |
+| `scripts/check-node-artifacts.py` | The same for a node archive: exact members, file types and modes, build information, and on the native host `cmn --version` and `cmn-http --version`. |
+| `scripts/test_artifact_checks.py`, `scripts/test_node_artifact_checks.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact regressions and an offline manifest exercise with temporary TEST keys. |
 | `scripts/sign-manifest.sh` | Signs a channel's manifest and verifies the result. |
 
 No channel directory exists yet: nothing has been released.
@@ -52,7 +55,8 @@ builds from that historical head, not release candidates. The Linux archive
 was checked for stripping and static linkage and its binary ran on Linux.
 The dev CI signing proof (T320.68) verified a throwaway manifest, with
 `assets-checked 0 of 2`; it proves signing, not real asset qualification.
-No paired node archive is produced here yet. Final component SHAs and
+`scripts/build-node.sh` builds the node archive from a `commons-node` commit
+(T320.123, 2026-12-03); its Linux musl build is not yet proved. Final component SHAs and
 matching versions, paired-node packaging, and qualification of the resulting
 candidate artifacts remain release gates. See [docs/building.md](docs/building.md).
 

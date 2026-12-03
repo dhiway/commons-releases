@@ -1,7 +1,11 @@
-# Building the `cmns` release archives
+# Building the release archives
 
-`scripts/build-cmns.sh` builds `cmns` from one commit of `commons-cli` with
-the release profile. It writes, for each target:
+`scripts/build-cmns.sh` builds `cmns` from one commit of `commons-node`, where
+`cmns` is the crate `crates/cmns` (it moved there from `commons-cli` on
+2026-12-03), with the release profile. `scripts/build-node.sh` builds the node
+archive from the same repository ([below](#the-node-archive)). Both share
+their steps through `scripts/release-build-lib.sh` and pack with
+`scripts/pack-release.py`. `build-cmns.sh` writes, for each target:
 
 - `cmns-<version>-<target>.tar.gz`, holding `cmns-<version>-<target>/cmns` and
   `BUILD-INFO.json` (version, commit, target, profile, `rustc -V`);
@@ -43,6 +47,11 @@ It signs nothing. The signer checks `SHA256SUMS` and signs the manifest
 
 It builds the commit's tree from `git archive`, never the working tree, with
 `--locked`. It remaps the build paths so that the binary does not embed them.
+It sets `GIT_CEILING_DIRECTORIES` to `--out`, so a crate's build script that
+asks `git rev-parse HEAD` for its commit finds no repository, even when
+`--out` lies inside one (such as `dist/` in this repository, which would
+otherwise lend the binary this repository's commit), and falls back to the
+`SOURCE_COMMIT` file that `git archive` fills through `export-subst`.
 On the host's own target it runs `cmns version` and checks that the reported
 version matches the archive name.
 
@@ -51,7 +60,7 @@ version matches the archive name.
 On a Mac, for `aarch64-apple-darwin`:
 
 ```sh
-scripts/build-cmns.sh --src ../commons-cli --commit <sha> --out dist/cmns-<sha>
+scripts/build-cmns.sh --src ../commons-node --commit <sha> --out dist/cmns-<sha>
 ```
 
 On an x86_64 Linux host, for `x86_64-unknown-linux-musl`:
@@ -59,7 +68,7 @@ On an x86_64 Linux host, for `x86_64-unknown-linux-musl`:
 ```sh
 rustup target add x86_64-unknown-linux-musl    # once
 sudo apt-get install musl-tools                 # once: ring compiles C with musl-gcc
-scripts/build-cmns.sh --src ../commons-cli --commit <sha> --out dist/cmns-<sha>
+scripts/build-cmns.sh --src ../commons-node --commit <sha> --out dist/cmns-<sha>
 ```
 
 Add `--offline` when the host has no network and the Cargo home already holds
@@ -95,7 +104,7 @@ binary, as designed. To build on the primary Mac:
 ```sh
 R=$HOME/.rustup/toolchains/1.99.0-aarch64-apple-darwin
 PATH=$R/bin:$PATH RUSTC=$R/bin/rustc CARGO_BUILD_JOBS=4 \
-  scripts/build-cmns.sh --src <commons-cli> --commit <sha> --out <dir> --offline
+  scripts/build-cmns.sh --src <commons-node> --commit <sha> --out <dir> --offline
 ```
 
 Remove the variable from the script when the pinned toolchain carries the
@@ -159,6 +168,10 @@ committed tree, for `x86_64-unknown-linux-gnu`. The run is a build, not a
 test, so it has no test counts.
 
 ### The prerequisite: an `https://` pin
+
+(Historical: since `cmns` moved into `commons-node`, `commons-node-client` is
+a path crate of the same tree, so this pin no longer exists. The rule still
+holds for every other git dependency of the tree being built.)
 
 commons-cli `6e94254` pins `commons-node-client` at
 `ssh://git@github.com/dhiway/commons-node-client.git`. Both repositories are
@@ -286,3 +299,69 @@ candidate. It never uses the repository's public keys or production keys.
 
 Exact build/qualification queue recipes and the paired-node packaging
 proposal are in [beta-qualification.md](beta-qualification.md).
+
+## The node archive
+
+`scripts/build-node.sh` takes the arguments of `build-cmns.sh` (`--src` a
+`commons-node` clone, `--commit`, `--out`, `--target`, `--offline`,
+`--note`) and applies every check above to both of the repository's
+workspaces and to every binary. From one exported commit it builds `cmn` in
+the root workspace (`-p commons-node-cli --bin cmn`) and `cmn-http` and
+`commons-workbook-worker` in `sidecar/` (`-p cmn-http`, default features,
+which include `linux-workbook`), and writes `commons-node-<version>-<target>.tar.gz`,
+`SHA256SUMS` and `assets.json`. The archive is the contract of the
+2026-12-03 cmns node-install design note in commons-context:
+
+```
+commons-node-<version>-<target>/BUILD-INFO.json        0644
+commons-node-<version>-<target>/cmn                    0755
+commons-node-<version>-<target>/cmn-http               0755
+commons-node-<version>-<target>/commons-workbook-runtime/commons-workbook-worker
+                                                       0755, x86_64-unknown-linux-* only
+```
+
+Regular files only, with no directory or link entry; ownership, dates and
+gzip metadata as in the `cmns` archive. `BUILD-INFO.json` has the `cmns`
+archive's keys with `component` `node`. The worker is a second binary of the
+`cmn-http` package, built by the same cargo command; on any other target its
+`main` only exits 1, and `cmn-http` looks for it only on x86-64 Linux
+(`commons-node/scripts/package-sidecar.sh`, `docs/native-capabilities.md`),
+so only that archive carries it. `commons-node`'s own self-hosting guide
+installs it 0555 as root; the archive uses 0755 like the other binaries.
+
+The script also refuses a tree whose two workspaces have different versions,
+and one whose `crates/cli/SOURCE_COMMIT` and `sidecar/cmn-http/SOURCE_COMMIT`
+do not hold the commit after `git archive`: those files are where the two
+binaries read the commit they report. On the host's own target it requires
+`cmn --version` to print `cmn <version> (<commit>)` and `cmn-http --version`
+`cmn-http <version> (<commit>)`.
+
+```sh
+scripts/build-node.sh --src ../commons-node --commit <sha> --out dist/node-<sha>
+python3 scripts/check-node-artifacts.py --out dist/node-<sha> --version <version> \
+  --commit <sha> --target aarch64-apple-darwin
+```
+
+`check-node-artifacts.py` checks the exact members, their types, modes and
+ownership, `BUILD-INFO.json` (a `note` only with `--allow-note`, for a
+proof), `assets.json` and `SHA256SUMS` against the bytes, and that each
+archived binary is the one in `target/`. On the target's own host it also
+checks stripping, static Linux linkage and the two `--version` lines; on
+another host it reads the binaries' headers and says which checks did not
+run.
+
+### What is known about each target (2026-12-03)
+
+- **Release profiles.** Both workspaces of commons-node `b339d1d` set
+  `lto = true`, `codegen-units = 1` and `strip = true` with nothing that
+  weakens them; the script refuses the build otherwise.
+- **`x86_64-unknown-linux-musl`: not proved.** No build of `cmn` or
+  `cmn-http` for musl has run. The sidecar's default graph for that target
+  compiles C through `cc` in `ring`, `secp256k1-sys` and bundled SQLite
+  (`libsqlite3-sys`, through `commons-capabilities`'s `rusqlite`), and adds
+  `wasmtime` 50.0.3, `landlock` 0.4.7 and `seccompiler` 0.5.0; `cmn` has
+  `ring` and `secp256k1-sys`. None of those crates' sources has a
+  musl-specific branch. The only musl build proved is `cmns`'s (T320.64).
+  The first Linux run of `build-node.sh` on the builder is the proof; until
+  then the Linux node archive is unproved. `cmn-http`'s workbook worker uses
+  Landlock and seccomp at run time, which the host must permit.
