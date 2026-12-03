@@ -371,3 +371,26 @@ run.
   The first Linux run of `build-node.sh` on the builder is the proof; until
   then the Linux node archive is unproved. `cmn-http`'s workbook worker uses
   Landlock and seccomp at run time, which the host must permit.
+
+### First build, 2026-12-03 (T320.123)
+
+On the primary Mac, with the stock 1.99.0 toolchain, `CARGO_BUILD_JOBS=4`,
+`--offline`, `--note` (a trial, not a release), commons-node `b339d1d`:
+
+- Script `ef05526` built both workspaces and then refused `cmn-http`: it
+  still named `--out`, through cranelift's generated sources under
+  `target/` and through `/private/tmp/...` for the sidecar's `../../crates/client`
+  path dependency (`--out` was given as `/tmp/...`). `cmn` and the worker
+  named neither. Script `aa17288` remaps both (above).
+- Script `aa17288`: exit 0 after 58 min 27 s at a load of about 130-230 from
+  other work (the root workspace finished in 27 min 53 s, the sidecar in
+  30 min 14 s), with no strip warning. `cmn --version` printed
+  `cmn 0.9.49 (b339d1d73533b142b212da43edb604091a79934f)` and `cmn-http
+  --version` the same with `cmn-http`. The archive
+  `commons-node-0.9.49-aarch64-apple-darwin.tar.gz` is 35,118,769 bytes,
+  SHA-256 `0e1cc0bda75885dfe00a05d2d325ae641ee807df529d32f575c296ee790bd36c`,
+  holding `BUILD-INFO.json` (336 bytes), `cmn` (36,201,056) and `cmn-http`
+  (37,565,632). `check-node-artifacts.py --allow-note` qualified it; without
+  `--allow-note` it refused the note, as it must.
+
+Nothing was signed or published, and the archive was not kept as a release.
