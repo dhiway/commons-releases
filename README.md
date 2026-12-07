@@ -21,8 +21,8 @@ Already running 0.9.49? Go to [Coming from 0.9.49](#coming-from-0949).
 ## Install `cmns`
 
 Put `cmns` in a folder you own, such as `~/.local/bin`. Then
-`cmns update apply` can replace it with each new version by itself, and no
-`sudo` is needed.
+`cmns update apply` can replace it with each new version by itself (unless your
+umask is `002`; see Known limit), and no `sudo` is needed.
 
 **macOS (Apple silicon)**
 
@@ -56,8 +56,7 @@ a new terminal:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-You can also install `cmns` in `/usr/local/bin` with `sudo`, as the release
-notes show. It works the same, but `cmns update apply` does not replace a
+You can also install `cmns` in `/usr/local/bin` with `sudo`. It works the same, but `cmns update apply` does not replace a
 `cmns` in a folder that root owns; see [Update](#update).
 
 Check it:
@@ -121,12 +120,19 @@ installed programs and the node's data stay.
 On Linux the service stops when you log out unless lingering is on;
 `cmns node install` tells you and prints the command that turns it on.
 
-**Known limit on Linux.** Where your login umask is `002` (the default on
-Ubuntu; `umask` prints it), a node without a service does not start:
-`cmns node start` fails with `unsafe directory`. A node that runs as the
-service is not affected. To run without the service, type `umask 022` in the
-shell before `cmns node install --service none` and before each
-`cmns node start`.
+**Known limit: umask 002.** Where your umask is `002` (the default for Ubuntu
+logins; `umask` prints it), the node's data folder is created writable by your
+group, and a node without a service then neither starts nor stops:
+`cmns node start` and `cmns node stop` fail with `unsafe directory`. A node
+that runs as the service is not affected. To run without the service, type
+`umask 022` before `cmns node install --service none` and before the node's
+first `cmns node start`. If the folder was already created under `002`, run
+`chmod -R g-w ~/.local/share/commons` (and on your `--data-dir` folder, if you
+gave one), then start the node under `umask 022`. Under `002`,
+`cmns update apply` also leaves the `cmns` you type as it is and prints no
+`PATH` line, because `~/.local/bin` and `cmns`'s own folders are writable by
+your group; its report says why. `chmod g-w ~/.local ~/.local/bin` and
+`chmod -R g-w ~/.local/share/commons` remove both limits.
 
 A node that `cmns` creates listens on `0.0.0.0:11204`, or on a port the system
 picks if 11204 is taken. It listens on IPv4 only for now, so it has no direct
@@ -142,7 +148,7 @@ cmns update apply     # moves cmns, the node and the sidecar to the new version
 `cmns update apply` installs the new `cmns` in
 `~/.local/share/commons/cmns/current/`. If the `cmns` you type is in a folder
 only you can write, such as `~/.local/bin`, it is replaced with a link to the
-new one. Then the new `cmns` upgrades the node and the sidecar: it downloads
+new one, unless your umask is `002` (see Known limit). Then the new `cmns` upgrades the node and the sidecar: it downloads
 and checks the new version first, stops the node and the sidecar, switches to
 the new version, starts them again and checks that both answer. If the check
 fails, it switches back to the old version by itself and exits with code `40`.
@@ -150,7 +156,8 @@ A node that was stopped stays stopped.
 
 If the `cmns` you type is in `/usr/local/bin` or another folder root owns, it
 is left as it is and still runs the old version. The node and the sidecar are
-upgraded anyway. `cmns update apply` then prints a line like this one:
+upgraded anyway. `cmns update apply` then prints a line like this one (not under umask `002`; see Known
+limit):
 
 ```sh
 export PATH='/Users/you/.local/share/commons/cmns/current':"$PATH"
@@ -202,7 +209,7 @@ again. This time it moves the node and the sidecar.
 Both ways were rehearsed with the released programs. On Linux (Ubuntu 24.04)
 the first way moved a 0.9.49 node that ran as the systemd service, then rolled
 it back and forward again; the second way moved a node that ran without a
-service. On macOS both ways moved a 0.9.49 node that ran without a service,
+service, under umask `022`. On macOS both ways moved a 0.9.49 node that ran without a service,
 with the same rollback and forward. Moving a 0.9.49 node that runs as a
 LaunchAgent has not been rehearsed.
 
