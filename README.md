@@ -121,6 +121,13 @@ installed programs and the node's data stay.
 On Linux the service stops when you log out unless lingering is on;
 `cmns node install` tells you and prints the command that turns it on.
 
+**Known limit on Linux.** Where your login umask is `002` (the default on
+Ubuntu; `umask` prints it), a node without a service does not start:
+`cmns node start` fails with `unsafe directory`. A node that runs as the
+service is not affected. To run without the service, type `umask 022` in the
+shell before `cmns node install --service none` and before each
+`cmns node start`.
+
 A node that `cmns` creates listens on `0.0.0.0:11204`, or on a port the system
 picks if 11204 is taken. It listens on IPv4 only for now, so it has no direct
 IPv6 connections; connections through the Commons relays still work.
@@ -192,9 +199,12 @@ node as they are, and prints the `export PATH=...` line that makes the new
 check that `cmns --version` prints `cmns 0.9.50`, and run `cmns update apply`
 again. This time it moves the node and the sidecar.
 
-Both ways were rehearsed on macOS with the released programs, upgrading a
-0.9.49 node that ran without a service, then rolling back and forward again.
-Moving a 0.9.49 node that runs as a LaunchAgent has not been rehearsed.
+Both ways were rehearsed with the released programs. On Linux (Ubuntu 24.04)
+the first way moved a 0.9.49 node that ran as the systemd service, then rolled
+it back and forward again; the second way moved a node that ran without a
+service. On macOS both ways moved a 0.9.49 node that ran without a service,
+with the same rollback and forward. Moving a 0.9.49 node that runs as a
+LaunchAgent has not been rehearsed.
 
 ## What `cmns` checks before it installs anything
 
