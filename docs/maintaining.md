@@ -34,7 +34,7 @@ and it never uses the network.
 | `scripts/test_artifact_checks.py`, `scripts/test_node_artifact_checks.py`, `scripts/test_notarize_macos.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact and signing regressions (ad hoc, with a stand-in notarytool) and an offline manifest exercise with temporary TEST keys. |
 | `scripts/sign-manifest.sh` | Signs a channel's manifest and verifies the result. |
 
-The `beta` channel is live: its first manifest (sequence 1, release 0.9.49) was published on 2026-12-03. It expires on 2027-01-02T13:29:00Z (a manifest carries its own `expires`; see [manifest.md](manifest.md)), so a new one must be signed and merged before then, or every installed `cmns` on the channel refuses to check, update or install.
+The `beta` channel is live. Its first manifest (sequence 1, release 0.9.49) was published on 2026-12-03. The current one is sequence 2, release 0.9.50, published 2026-12-07T08:00:00Z. It expires on 2027-01-06T08:00:00Z (a manifest carries its own `expires`; see [manifest.md](manifest.md)), so a new one must be signed and merged before then, or every installed `cmns` on the channel refuses to check, update or install.
 
 ## Channel policy
 
@@ -64,9 +64,9 @@ scripts/notarize-macos.sh --out <build-node.sh --out> --component node \
   --team-id <team id> --keychain-profile <profile>
 ```
 
-The three macOS binaries of 0.9.49 were signed and notarised this way.
+The three macOS binaries of 0.9.49 and of 0.9.50 were signed and notarised this way.
 
-Release 0.9.49 (2026-12-03) is the first built this way: four archives from one `commons-node` commit, the Linux pair on the AWS builders and the macOS pair on a Mac, hosted as a GitHub pre-release. See [building.md](building.md).
+Release 0.9.49 (2026-12-03) is the first built this way: four archives from one `commons-node` commit, the Linux pair on the AWS builders and the macOS pair on a Mac, hosted as a GitHub pre-release. Release 0.9.50's four archives come from `commons-node` `939cfc88c96c5e7046c381de3c01e615f556e9c6`. See [building.md](building.md).
 
 ## The set rule
 
