@@ -1,51 +1,51 @@
 {
   "schema": 1,
   "channel": "beta",
-  "published": "2026-12-07T08:00:00Z",
-  "sequence": 2,
-  "expires": "2027-01-06T08:00:00Z",
+  "published": "2026-12-08T02:30:00Z",
+  "sequence": 3,
+  "expires": "2027-01-07T02:30:00Z",
   "sets": [
     {
-      "id": "0.9.50",
+      "id": "0.9.51",
       "format_change": false,
       "requires_data_dir": "same",
       "components": {
         "cmns": {
-          "version": "0.9.50",
-          "commit": "939cfc88c96c5e7046c381de3c01e615f556e9c6",
+          "version": "0.9.51",
+          "commit": "344c9e9955184c2c854f6d273367a5b4c5d36860",
           "assets": {
             "aarch64-apple-darwin": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.50/cmns-0.9.50-aarch64-apple-darwin.tar.gz",
-              "sha256": "58155c9d6dbcad0335d1dfa845bf2e5a85bc3501b8aa201b0454db588a0acb70",
-              "size": 4413317
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.51/cmns-0.9.51-aarch64-apple-darwin.tar.gz",
+              "sha256": "0b0cf35e93e3d3d31a17ee93ca359a34e75a2d7fa27b08a98dbf911d43459e6b",
+              "size": 4484407
             },
             "x86_64-unknown-linux-musl": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.50/cmns-0.9.50-x86_64-unknown-linux-musl.tar.gz",
-              "sha256": "83f2fa68cdb925e53c2b950c72b827216e383fc3e495364b72281d6659198e7c",
-              "size": 5350335
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.51/cmns-0.9.51-x86_64-unknown-linux-musl.tar.gz",
+              "sha256": "088a450dcb47e65198844ed0a596f78ee523949a09be496c508f66f6cedd2afe",
+              "size": 5434127
             }
           },
           "notarized": true
         },
         "node": {
-          "version": "0.9.50",
-          "commit": "939cfc88c96c5e7046c381de3c01e615f556e9c6",
+          "version": "0.9.51",
+          "commit": "344c9e9955184c2c854f6d273367a5b4c5d36860",
           "assets": {
             "aarch64-apple-darwin": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.50/commons-node-0.9.50-aarch64-apple-darwin.tar.gz",
-              "sha256": "823c4210c541f34541ac09ed2689758bd7c8d3aec53c588bc173d75731dd6a95",
-              "size": 34831514
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.51/commons-node-0.9.51-aarch64-apple-darwin.tar.gz",
+              "sha256": "81c7efe444befc9966e6810834f6c94f8400b4a54d886eb3112b3dd6c385b4b0",
+              "size": 34888179
             },
             "x86_64-unknown-linux-musl": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.50/commons-node-0.9.50-x86_64-unknown-linux-musl.tar.gz",
-              "sha256": "4aa8aa9b3958170beddd2562aa946dbcc75c16eedabf34a0cb87365bc33417cc",
-              "size": 41837157
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.51/commons-node-0.9.51-x86_64-unknown-linux-musl.tar.gz",
+              "sha256": "494168b7688e04f12a2a1243d2516a1a80b9927fb3da5e49a1ef43e391540ab7",
+              "size": 41923842
             }
           },
           "notarized": true
         }
       },
-      "notes_url": "https://github.com/dhiway/commons-releases/releases/tag/v0.9.50",
+      "notes_url": "https://github.com/dhiway/commons-releases/releases/tag/v0.9.51",
       "build_profile": "release: lto=true, codegen-units=1, strip=true"
     }
   ]
