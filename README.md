@@ -237,7 +237,11 @@ installed 0.9.50 `cmns`, rolled back to 0.9.50 and moved forward again; its
 data could be read each time. A node without a service, made by 0.9.50 under
 umask `002`, was updated, repaired with the printed `chmod` lines and started.
 A first install without a service started and stopped.
-MACOS-REHEARSAL-SENTENCE
+On macOS (Apple silicon), a 0.9.50 node with data that ran without a service
+was moved the same way, and there `cmns update apply` also replaced the `cmns`
+you type; it was rolled back to 0.9.50 and moved forward again, and its data
+could be read each time. A first install without a service started and
+stopped there too.
 Not rehearsed: a node that runs as a macOS LaunchAgent, and moving 0.9.49
 straight to 0.9.51.
 
