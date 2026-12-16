@@ -110,8 +110,16 @@ such as `cmns dataset`, `cmns api` and `cmns cap`.
 questions on (in a script, for example), `cmns node install` installs the
 programs, creates no node, and exits with code `11`. Finish with
 `cmns node init`, which asks the same questions and then installs the
-service. In a script, answer them with flags instead: `--yes` takes the
-defaults without asking and protects the node's key with a file.
+service. In a script, answer them with flags instead. `--yes` takes the
+defaults without asking, and a new node also needs `--keystore-mode file`,
+which protects its key with a file, or `--keystore-mode passphrase`, which
+reads the passphrase from the file that `COMMONS_NODE_KEYSTORE_PASSPHRASE_FILE`
+names at every start of the node. For example:
+
+```sh
+cmns node install --yes --keystore-mode file
+```
+
 `cmns node install --help` lists the flags; both commands pass them on to the
 node's setup.
 
@@ -242,7 +250,9 @@ its `chmod` line and exits with code `2`.
   `cmns node install` tells you and prints the command that turns it on.
 - When the service runs the sidecar, `cmns sidecar logs` without `--unit`
   exits 1 and tells you to run `cmns sidecar start`, though the sidecar is
-  running. Pass `--unit`, as `cmns node logs` also needs.
+  running. On Linux, pass `--unit`, as `cmns node logs` also needs; it reads
+  the systemd journal. On macOS the service writes the sidecar's output to
+  `logs/node-http.log` in `~/.local/share/commons/node/`.
 - Three fixes printed by `cmn doctor` tell you to restart `cmn node run`,
   which does not exist. Use `cmns node restart`.
 - `cmns sidecar source declare --every <minutes>` refuses only 0. An interval
