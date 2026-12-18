@@ -324,8 +324,17 @@ case "$1" in
     # A build path the compiler failed to remap, when the test asks for one.
     [ -z "${FIXTURE_LEAK:-}" ] || printf '#define LEAK "%s"\n' "$FIXTURE_LEAK" >> "$CARGO_TARGET_DIR/fixture-$p/v.h"
     cp "$FIXTURE_C" "$CARGO_TARGET_DIR/fixture-$p/fixture.c"
+    # As the cc crate does for a build script: the compiler gets the absolute
+    # source path and CFLAGS_<target>, or CXXFLAGS_<target> for C++ (cmn-http's
+    # DuckDB is C++). With FIXTURE_FILE_MACRO, --leak prints __FILE__, as
+    # DuckDB's ALWAYS_ASSERT embeds it in a release build.
+    tu=$(printf '%s' "$t" | tr - _)
+    compiler=cc lang=c flags_var=CFLAGS_$tu
+    [ "$p" != cmn-http ] || compiler=c++ lang=c++ flags_var=CXXFLAGS_$tu
+    eval "flags=\${$flags_var:-}"
+    [ -z "${FIXTURE_FILE_MACRO:-}" ] || flags="$flags -DLEAK=__FILE__"
     for b in $bins; do
-      cc $FIXTURE_CFLAGS -O1 "$CARGO_TARGET_DIR/fixture-$p/fixture.c" -o "$out/$b"
+      $compiler -x $lang $FIXTURE_CFLAGS $flags -O1 "$CARGO_TARGET_DIR/fixture-$p/fixture.c" -o "$out/$b"
       strip "$out/$b"
     done ;;
   *) echo "stand-in cargo: unexpected $*" >&2; exit 2 ;;
@@ -377,13 +386,20 @@ class BuildNodeScript(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.src), "rev-parse", "HEAD"], check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def build(self, out=None, **extra):
-        environment = clean_environment(**extra,
-            PATH=f"{self.tools}{os.pathsep}{os.environ['PATH']}",
+    def build(self, out=None, tools=None, **extra):
+        # On Linux the script wants musl-gcc, a C++ compiler for musl and that
+        # toolchain's linker unless they are named; the host's stand in.
+        toolchain = {f"{v}_{t}_unknown_linux_musl": c for t in ("x86_64", "aarch64")
+                     for v, c in (("CC", "cc"), ("CXX", "c++"))}
+        toolchain.update({f"CARGO_TARGET_{t}_UNKNOWN_LINUX_MUSL_LINKER": "cc"
+                          for t in ("X86_64", "AARCH64")})
+        environment = clean_environment(**{**toolchain, **extra},
+            PATH=os.pathsep.join([*(str(t) for t in tools or []), str(self.tools),
+                                  os.environ["PATH"]]),
             CARGO_HOME=str(self.root / "cargo-home"),
             FIXTURE_C=str(self.tools / "fixture.c"),
-            FIXTURE_CFLAGS="-static" if node.platform.system() == "Linux" else "",
-            CC_x86_64_unknown_linux_musl="cc", CC_aarch64_unknown_linux_musl="cc")
+            FIXTURE_CFLAGS="-static" if node.platform.system() == "Linux" else "")
+        environment = {key: value for key, value in environment.items() if value is not None}
         return subprocess.run(["bash", str(SCRIPTS / "build-node.sh"), "--src", str(self.src),
                                "--commit", "HEAD", "--out", str(out or self.root / "dist/out")],
                               env=environment, capture_output=True, text=True)
@@ -414,6 +430,44 @@ class BuildNodeScript(unittest.TestCase):
                 result = self.build(out=out, FIXTURE_LEAK=f"{base}/out{n}/src/crates/client/src/lib.rs")
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(f"binary still names {base}/out{n}/", result.stderr)
+
+    def test_c_and_cxx_sources_under_the_target_directory_are_remapped(self):
+        # DuckDB's C++ is compiled by a build script from sources the cc crate
+        # names by absolute path under the target directory; __FILE__ in them
+        # must name /build/target, not --out, or the build refuses the binary.
+        self.source()
+        result = self.build(FIXTURE_FILE_MACRO="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        release = self.root / "dist/out/target" / HOST / "release"
+        for binary, package in (("cmn", "commons-node-cli"), ("cmn-http", "cmn-http")):
+            with self.subTest(binary=binary):
+                printed = subprocess.run([str(release / binary), "--leak"], check=True,
+                                         capture_output=True, text=True).stdout.strip()
+                self.assertEqual(printed, f"/build/target/fixture-{package}/fixture.c")
+
+    def test_a_linux_node_build_refuses_without_a_cxx_toolchain(self):
+        # A stand-in uname makes this host a Linux one; the refusal comes
+        # before cargo builds anything.
+        fake = self.root / "linux"
+        fake.mkdir()
+        (fake / "uname").write_text('#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n')
+        (fake / "uname").chmod(0o755)
+        self.source()
+        cases = (
+            (dict(CXX_x86_64_unknown_linux_musl=None),
+             "no C++ compiler for x86_64-unknown-linux-musl"),
+            (dict(CXX_x86_64_unknown_linux_musl="no-such-c++ -target x"),
+             "CXX_x86_64_unknown_linux_musl is 'no-such-c++ -target x', which is not found"),
+            (dict(CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=None),
+             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER is not set"),
+        )
+        for n, (environment, says) in enumerate(cases):
+            with self.subTest(says=says):
+                out = self.root / f"linux-out{n}"
+                result = self.build(out=out, tools=[fake], **environment)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(says, result.stderr)
+                self.assertFalse((out / "target").exists(), result.stdout + result.stderr)
 
     def test_refuses_a_tree_whose_commit_files_are_not_filled(self):
         self.source(export_subst=False)
