@@ -75,6 +75,7 @@ would carry the paths too, but a release has none (`cc` passes no `-g` when
 the profile has no debug information, and the binary is checked stripped). `cc`
 1.10 maps paths for C only from cargo's unstable `-Ztrim-paths`, so on stable
 it has to come from the environment.
+
 It sets `GIT_CEILING_DIRECTORIES` to `--out`, so a crate's build script that
 asks `git rev-parse HEAD` for its commit finds no repository, even when
 `--out` lies inside one (such as `dist/` in this repository, which would
@@ -447,6 +448,42 @@ On the primary Mac, with the stock 1.99.0 toolchain, `CARGO_BUILD_JOBS=4`,
   `--allow-note` it refused the note, as it must.
 
 Nothing was signed or published, and the archive was not kept as a release.
+
+### DuckDB's C++ and the path mapping, 2026-12-18 (T320.245)
+
+With commons-node `59e81de` the script at `d5eee3e` built both workspaces
+and then refused `cmn-http`. Two strings still named `--out`:
+`.../target/aarch64-apple-darwin/duckdb-sources/<hash>/duckdb/src/storage/external_file_cache/external_file_cache.cpp`
+and `.../storage/table/row_group_collection.cpp`. They come from DuckDB's
+`ALWAYS_ASSERT`, which passes `__FILE__` in every build type (`D_ASSERT` is
+compiled out by `NDEBUG`; those two files are the only ones whose
+`ALWAYS_ASSERT` reaches the binary). The release builds no debug information, so
+`-fmacro-prefix-map`, which rewrites `__FILE__` and `__builtin_FILE()`, is
+the whole of what the C and C++ compilers need (above).
+
+On the primary Mac, same toolchain and settings as the first build, `--note`
+for a trial:
+
+- Script `b2c364b`, commons-node `59e81de`: exit 0 after 50 min 37 s at a
+  load of about 12-62 from other work (root workspace 14 min 8 s, sidecar
+  36 min 12 s), no strip warning; `check-stripped` passed for both binaries.
+  `cmn --version` printed `cmn 0.9.55 (59e81de0adabbeabf0c0bb53ba74e6d3dffda5c2)`
+  and `cmn-http --version` the same with `cmn-http`. The archive
+  `commons-node-0.9.55-aarch64-apple-darwin.tar.gz` is 65,277,858 bytes,
+  SHA-256 `475954c7e8fc3ac79b68acf160364daa681bbac592d2c09519d447c224fbb5b9`,
+  holding `cmn` (36,631,232 bytes) and `cmn-http` (107,918,736); DuckDB
+  accounts for most of the growth from 0.9.49's 35 MB. `cmn-http` now names
+  the two DuckDB files as `/build/target/aarch64-apple-darwin/duckdb-sources/...`.
+  `check-node-artifacts.py --allow-note` qualified it; without `--allow-note`
+  it refused the note.
+- Against `d5eee3e`'s build of the same commit, `cmn` is the same size and
+  differs only in its `LC_UUID` and code signature.
+- `build-cmns.sh` at `b2c364b` and at `d5eee3e`, same commit, two new
+  directories: both exit 0, stripped, 10,558,720-byte `cmns`, differing only
+  in `LC_UUID` and code signature (the archive hashes differ for that
+  reason). `check-cmns-artifacts.py --allow-note` qualified the new one.
+
+`x86_64-unknown-linux-musl` is still not proved (above).
 
 ## Signing and notarising the macOS binaries
 
