@@ -498,6 +498,25 @@ for a trial:
   in `LC_UUID` and code signature (the archive hashes differ for that
   reason). `check-cmns-artifacts.py --allow-note` qualified the new one.
 
+All of those binaries say `minos 11.0` (SDK 27.3), and their C and C++
+objects (`ring`, DuckDB) were compiled for 27.3. With the macOS 26.0 minimum
+(script `c3bb532`, same commit, new directories):
+
+- `cmns`: exit 0 after 9 min 4 s, stripped, `minos 26.0`, 10,552,128 bytes;
+  `ring`'s objects `minos 26.0`. The archive (5,163,176 bytes, SHA-256
+  `744846c32881f1ad2e5b3cf10979cd7e3bf4bce62a0c64c45caf1886423ee638`)
+  qualified with `--allow-note`; the check now refuses the earlier `cmns`
+  build: `cmns has macOS minimum (minos) 11.0, expected 26.0`.
+- The node: exit 0 (root workspace 16 min 25 s, sidecar 40 min 45 s, at a
+  load of about 12-107 from other work), no strip warning, both binaries
+  stripped and `minos 26.0` (`cmn` 36,585,616 bytes, `cmn-http`
+  107,867,552), every DuckDB object `minos 26.0`. The two DuckDB paths still
+  read `/build/target/...`, and neither binary names `--out` or `$HOME`.
+  The archive is 65,272,220 bytes, SHA-256
+  `1d1094efe582bee4a53b0c647fb3abf55bd1651ea07ccd5da1522cb9eb79111f`;
+  `check-node-artifacts.py --allow-note` qualified it and refuses the
+  earlier node build (`cmn has macOS minimum (minos) 11.0`).
+
 `x86_64-unknown-linux-musl` is still not proved (above).
 
 ## Signing and notarising the macOS binaries
