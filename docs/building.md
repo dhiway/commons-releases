@@ -32,7 +32,12 @@ checks `SHA256SUMS` and signs the manifest ([signing.md](signing.md)).
   or `config` in the Cargo home. The script itself refuses any
   `CARGO_PROFILE_RELEASE_*`, `CARGO_INCREMENTAL`, `CARGO_BUILD_INCREMENTAL`,
   `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the
-  environment. Only after these checks does it record the build profile, as
+  environment, and, for the C and C++ that build scripts compile through the
+  `cc` crate, any non-empty `CFLAGS` or `CXXFLAGS` in each form `cc` reads
+  (plain, `HOST_` or `TARGET_`, `_<target_with_underscores>`,
+  `_<target-with-dashes>`; `cc` puts them all after its own `-O` flags),
+  `CRATE_CC_NO_DEFAULTS` (which drops `-O`) and `CC_SHELL_ESCAPED_FLAGS`
+  (which changes how the script's own flags are split). Only after these checks does it record the build profile, as
   the one string the verifier accepts:
   `release: lto=true, codegen-units=1, strip=true`.
   Explicit `incremental = true` in the release profile is also refused.
@@ -47,8 +52,10 @@ checks `SHA256SUMS` and signs the manifest ([signing.md](signing.md)).
   targets build on a Mac, and the `linux-musl` targets on Linux.
 - A non-empty `--out`.
 - A path to remap (`--out`, the Cargo home, the toolchain) that contains
-  whitespace: the `cc` crate splits `CFLAGS` and `CXXFLAGS` on it, so the C
-  and C++ compilers could not be given the mapping (below).
+  whitespace or `=`: the `cc` crate splits `CFLAGS` and `CXXFLAGS` on
+  whitespace, and clang splits `-fmacro-prefix-map=OLD=NEW` at the first `=`
+  where rustc takes the last, so the C and C++ compilers could not be given
+  the mapping (below).
 
 It builds the commit's tree from `git archive`, never the working tree, with
 `--locked`. It remaps the build paths so that the binary does not embed them:
@@ -62,8 +69,8 @@ canonicalises a path dependency's location (`cmn-http` reaches
 
 rustc gets the mapping as `--remap-path-prefix`. The C and C++ compilers that
 build scripts run through the `cc` crate get the same pairs as
-`-fmacro-prefix-map=OLD=NEW` (GCC 8 or later, Clang 10 or later), appended to
-`CFLAGS_<target>` and `CXXFLAGS_<target>`, which `cc` reads for the target
+`-fmacro-prefix-map=OLD=NEW` (GCC 8 or later, Clang 10 or later), as the
+whole of `CFLAGS_<target>` and `CXXFLAGS_<target>`, which `cc` reads for the target
 whether or not it is the host. `cc` names each source by its absolute path, so
 `__FILE__` expands to it, and DuckDB's `ALWAYS_ASSERT`
 (`src/include/duckdb/common/assert.hpp`) passes `__FILE__` in every build

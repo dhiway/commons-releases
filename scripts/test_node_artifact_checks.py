@@ -461,6 +461,20 @@ class BuildNodeScript(unittest.TestCase):
                                          capture_output=True, text=True).stdout.strip()
                 self.assertEqual(printed, f"/build/target/fixture-{package}/fixture.c")
 
+    def test_refuses_a_path_to_remap_the_c_compilers_cannot_carry(self):
+        # cc splits CFLAGS on whitespace, and clang splits -fmacro-prefix-map
+        # at the first '=' where rustc takes the last.
+        self.source()
+        for directory, refusal in (("with space", "it contains whitespace"),
+                                   ("a=b", "it contains '='")):
+            with self.subTest(directory=directory):
+                out = self.root / directory / "out"
+                result = self.build(out=out)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"cannot remap {os.path.realpath(out)}/src: {refusal}",
+                              result.stderr)
+                self.assertFalse((out / "target").exists())
+
     def test_a_linux_node_build_refuses_without_a_cxx_toolchain(self):
         # A stand-in uname makes this host a Linux one; the refusal comes
         # before cargo builds anything.

@@ -59,11 +59,21 @@ release_targets() {
 }
 
 # The release profile must be the optimised one (owner ruling 2026-11-20).
+# That covers the C and C++ that build scripts compile through the cc crate
+# too: cc puts every set form of CFLAGS (CXXFLAGS for C++) after its own -O
+# flags, in the order CFLAGS, HOST_CFLAGS (target = host) or TARGET_CFLAGS,
+# CFLAGS_<target_with_underscores>, CFLAGS_<target-with-dashes>, so any of
+# them could undo the optimisation; CRATE_CC_NO_DEFAULTS drops -O altogether,
+# and CC_SHELL_ESCAPED_FLAGS changes how release_cc's flags are split. The
+# dashed names are not shell variables, so they are found in `env`.
 release_env_guard() {
   local v
-  for v in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_INCREMENTAL CARGO_BUILD_INCREMENTAL $(env | sed -n 's/^\(CARGO_PROFILE_RELEASE_[A-Z_]*\)=.*/\1/p'); do
+  for v in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_INCREMENTAL CARGO_BUILD_INCREMENTAL \
+    CRATE_CC_NO_DEFAULTS CC_SHELL_ESCAPED_FLAGS $(env | sed -n 's/^\(CARGO_PROFILE_RELEASE_[A-Z_]*\)=.*/\1/p'); do
     [ -z "${!v:-}" ] || die "$v is set; it would change the release build"
   done
+  v=$(env | awk 'match($0, /^((HOST|TARGET)_)?C(XX)?FLAGS(_[^=]*)?=./) { sub(/=.*/, ""); print; exit }')
+  [ -z "$v" ] || die "$v is set; it would change the release build of the C and C++ that build scripts compile"
 }
 
 # Exports COMMIT's tree to $OUT/src and checks the release profile of each
@@ -104,7 +114,8 @@ release_export() {
 # locations name the toolchain's directory. Sets PATH_MAP (the OLD=NEW pairs,
 # which release_cc gives the C and C++ compilers too) and RUSTC_V. The rustc
 # separator is 0x1f, so a path with spaces would survive there, but the cc
-# crate splits CFLAGS on whitespace, so a path to remap may not contain any.
+# crate splits CFLAGS on whitespace, so a path to remap may not contain any,
+# nor an '='.
 # On a Mac, also sets DYLD_FALLBACK_LIBRARY_PATH for rust-objcopy's
 # libLLVM.dylib (build-cmns.sh's header), and MACOSX_DEPLOYMENT_TARGET to
 # MACOS_MINIMUM whatever the caller set.
@@ -118,6 +129,11 @@ release_env() {
   for pair in "${PATH_MAP[@]}"; do
     case "$pair" in
       *[[:space:]]*) die "cannot remap ${pair%=*}: it contains whitespace, which the C compilers' flags cannot carry" ;;
+    esac
+    # rustc splits OLD=NEW at the last '=', clang's -fmacro-prefix-map at the
+    # first, so an OLD containing '=' would be mapped wrongly for C and C++.
+    case "${pair%=*}" in
+      *=*) die "cannot remap ${pair%=*}: it contains '=', at which the C compilers would split the mapping" ;;
     esac
     CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS${CARGO_ENCODED_RUSTFLAGS:+$sep}--remap-path-prefix=$pair"
   done
@@ -139,15 +155,16 @@ release_version() {
 # release_cc TARGET [cxx]: the C (and with cxx, C++) compilers that build
 # scripts run for TARGET through the cc crate, and the path mapping they get.
 #
-# Each PATH_MAP pair is appended to CFLAGS_<target> and CXXFLAGS_<target> as
-# -fmacro-prefix-map=OLD=NEW (GCC 8, Clang 10). That is the one way a build
+# CFLAGS_<target> and CXXFLAGS_<target> are set to one
+# -fmacro-prefix-map=OLD=NEW (GCC 8, Clang 10) for each PATH_MAP pair, and
+# hold nothing else (release_env_guard refuses a caller's flags). That is the one way a build
 # path reaches a release binary from C or C++: __FILE__ (and __builtin_FILE)
 # expands to the source path the cc crate passes, which is absolute, and
 # DuckDB's ALWAYS_ASSERT names it in every build type. Debug information
 # would name it too, but a release has none: cc passes no -g when the profile
 # has no debug info, and release_check_binary proves the binary stripped. The
 # cc crate reads the <target> forms whether or not TARGET is the host, and
-# appends them after its own flags and any CFLAGS or TARGET_CFLAGS.
+# puts them after its own flags.
 #
 # On Linux, ring compiles C with musl-gcc unless the caller chose a compiler.
 # With cxx (the node's sidecar, whose DuckDB is C++), the musl target also
@@ -178,9 +195,9 @@ release_cc() {
       || die "$linker_var is not set: name the driver of the C++ toolchain in $cxx_var, which links its C++ library for musl (docs/building.md)"
   fi
   for pair in "${PATH_MAP[@]}"; do
-    maps+=" -fmacro-prefix-map=$pair"
+    maps+="${maps:+ }-fmacro-prefix-map=$pair"
   done
-  export "$cflags_var=${!cflags_var:-}$maps" "$cxxflags_var=${!cxxflags_var:-}$maps"
+  export "$cflags_var=$maps" "$cxxflags_var=$maps"
 }
 
 # release_build LOG WORKSPACE CARGO-ARGS...: a locked release build in

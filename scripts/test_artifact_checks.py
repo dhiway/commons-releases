@@ -311,14 +311,21 @@ class ArtifactChecks(unittest.TestCase):
                       (repository / "verifier/src/manifest.rs").read_text())
 
     def test_environment_guard_before_build(self):
+        # The C and C++ flag variables in every form the cc crate reads, the
+        # dashed target name included, which is not a shell variable.
+        target_u = self.target.replace("-", "_")
+        flags = ("CFLAGS", "CXXFLAGS", "HOST_CFLAGS", "TARGET_CXXFLAGS", f"CFLAGS_{target_u}",
+                 f"CXXFLAGS_{target_u}", f"CFLAGS_{self.target}", f"CXXFLAGS_{self.target}")
         for variable in ("CARGO_INCREMENTAL", "CARGO_BUILD_INCREMENTAL", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "RUSTFLAGS",
-                         "CARGO_ENCODED_RUSTFLAGS"):
+                         "CARGO_ENCODED_RUSTFLAGS", "CRATE_CC_NO_DEFAULTS", "CC_SHELL_ESCAPED_FLAGS",
+                         *flags):
             with self.subTest(variable=variable):
                 environment = {key: value for key, value in os.environ.items()
                                if key not in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL",
-                                              "CARGO_BUILD_INCREMENTAL")
+                                              "CARGO_BUILD_INCREMENTAL", "CRATE_CC_NO_DEFAULTS",
+                                              "CC_SHELL_ESCAPED_FLAGS", *flags)
                                and not key.startswith("CARGO_PROFILE_RELEASE_")}
-                environment[variable] = "1"
+                environment[variable] = "-O0" if variable in flags else "1"
                 result = subprocess.run(["bash", str(SCRIPTS / "build-cmns.sh"), "--src",
                                          str(self.out / "src"), "--commit", "HEAD", "--out",
                                          str(self.root / "unused")], env=environment,
