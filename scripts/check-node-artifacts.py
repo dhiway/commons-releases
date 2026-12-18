@@ -21,7 +21,8 @@ It checks:
 - BUILD-INFO.json: exactly component "node", version, commit, target,
   build_profile and rustc (and note only with --allow-note, for a proof);
 - each binary in the archive is byte for byte the one in target/T/release/,
-  and its header is the target's format and architecture.
+  and its header is the target's format and architecture; on macOS its
+  LC_BUILD_VERSION minos is MACOS_MINIMUM (26.0, release-build-lib.sh).
 
 On the target's own host it also checks each binary is stripped and, on
 Linux, statically linked, and runs `cmn --version` and `cmn-http --version`,

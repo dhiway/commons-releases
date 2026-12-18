@@ -31,6 +31,9 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 PROFILE = "release: lto=true, codegen-units=1, strip=true"
+# MACOS_MINIMUM in release-build-lib.sh (owner ruling 2026-12-18): the only
+# minos a macOS release binary may carry.
+MACOS_MINIMUM = "26.0"
 NOTARIZATION = "NOTARIZATION.json"
 ENTITLEMENTS = SCRIPTS / "entitlements"
 TARGETS = {
@@ -49,8 +52,38 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def macos_minimum(binary, header):
+    """The minos of a Mach-O's one macOS LC_BUILD_VERSION, as "X.Y" or "X.Y.Z".
+
+    The same field `otool -l` prints as minos, read from the load commands so
+    that it is checked on any host."""
+    ncmds, size = struct.unpack_from("<II", header, 16)
+    with binary.open("rb") as stream:
+        stream.seek(32)
+        commands = stream.read(size)
+    require(len(commands) == size, f"{binary.name}: truncated Mach-O load commands")
+    found, offset = [], 0
+    for _ in range(ncmds):
+        require(offset + 8 <= size, f"{binary.name}: truncated Mach-O load commands")
+        command, length = struct.unpack_from("<II", commands, offset)
+        require(length >= 8 and offset + length <= size, f"{binary.name}: bad Mach-O load command")
+        if command == 0x24:  # LC_VERSION_MIN_MACOSX, the form before LC_BUILD_VERSION
+            found.append(None)
+        elif command == 0x32:  # LC_BUILD_VERSION
+            require(length >= 24, f"{binary.name}: bad LC_BUILD_VERSION")
+            platform_id, minos = struct.unpack_from("<II", commands, offset + 8)
+            found.append(minos if platform_id == 1 else None)  # 1: PLATFORM_MACOS
+        offset += length
+    require(len(found) == 1 and found[0] is not None,
+            f"{binary.name} must carry exactly one macOS LC_BUILD_VERSION")
+    minos = found[0]
+    text = f"{minos >> 16}.{(minos >> 8) & 0xFF}"
+    return text + (f".{minos & 0xFF}" if minos & 0xFF else "")
+
+
 def check_header(binary, target):
-    """The binary's format and architecture are the target's; read, never run."""
+    """The binary's format and architecture are the target's, and on macOS its
+    minimum is MACOS_MINIMUM; read, never run."""
     with binary.open("rb") as stream:
         header = stream.read(32)
     if target == "aarch64-apple-darwin":
@@ -58,6 +91,10 @@ def check_header(binary, target):
                 "expected a thin 64-bit Mach-O")
         cpu, _, kind = struct.unpack_from("<III", header, 4)
         require(cpu == 0x100000C and kind == 2, "expected an arm64 Mach-O executable")
+        minimum = macos_minimum(binary, header)
+        require(minimum == MACOS_MINIMUM,
+                f"{binary.name} has macOS minimum (minos) {minimum}, expected {MACOS_MINIMUM}: "
+                "it was not built with MACOSX_DEPLOYMENT_TARGET from release-build-lib.sh")
     else:
         require(len(header) == 32 and header[:6] == b"\x7fELF\x02\x01",
                 "expected a little-endian 64-bit ELF")

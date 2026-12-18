@@ -11,6 +11,15 @@ die() { echo "$RELEASE_NAME: $*" >&2; exit 1; }
 # true.
 PROFILE_LINE="release: lto=true, codegen-units=1, strip=true"
 
+# The oldest macOS a release binary runs on (owner ruling 2026-12-18: "macOS
+# 26.0 for the node"; cmns follows it). release_env exports it as
+# MACOSX_DEPLOYMENT_TARGET, which rustc and the cc crate both read, so the
+# Rust code and the C and C++ that build scripts compile (DuckDB) are built
+# for one minimum; without it rustc uses its own default (11.0) and cc the
+# SDK's version. check-cmns-artifacts.py (MACOS_MINIMUM) refuses a binary
+# whose LC_BUILD_VERSION minos is anything else.
+MACOS_MINIMUM="26.0"
+
 # Sets SRC, COMMIT, OUT, NOTE, OFFLINE (an array) and TARGETS (an array).
 release_args() {
   SRC='' COMMIT='' OUT='' NOTE=''
@@ -97,7 +106,8 @@ release_export() {
 # separator is 0x1f, so a path with spaces would survive there, but the cc
 # crate splits CFLAGS on whitespace, so a path to remap may not contain any.
 # On a Mac, also sets DYLD_FALLBACK_LIBRARY_PATH for rust-objcopy's
-# libLLVM.dylib (build-cmns.sh's header).
+# libLLVM.dylib (build-cmns.sh's header), and MACOSX_DEPLOYMENT_TARGET to
+# MACOS_MINIMUM whatever the caller set.
 release_env() {
   export CARGO_TARGET_DIR="$OUT/target"
   local sysroot pair sep=$'\037'
@@ -115,7 +125,8 @@ release_env() {
   RUSTC_V=$(rustc -V)
   if [ "$HOST_FAMILY" = darwin ]; then
     DYLD_FALLBACK_LIBRARY_PATH="$(rustc --print sysroot)/lib"
-    export DYLD_FALLBACK_LIBRARY_PATH
+    MACOSX_DEPLOYMENT_TARGET=$MACOS_MINIMUM
+    export DYLD_FALLBACK_LIBRARY_PATH MACOSX_DEPLOYMENT_TARGET
   fi
 }
 
