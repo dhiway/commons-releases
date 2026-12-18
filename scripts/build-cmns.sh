@@ -20,9 +20,15 @@
 # and packs `cmns-<version>-<target>.tar.gz` holding `cmns` and BUILD-INFO.json.
 # The archive adds nothing that varies between runs: entries are owned by
 # 0:0 and dated at the commit time, gzip carries no name or time, and the build
-# paths are remapped (--remap-path-prefix) so the binary does not embed --out,
-# the Cargo home or the toolchain's directory; the script fails if the binary
-# still names --out or $HOME. The build runs with GIT_CEILING_DIRECTORIES=--out,
+# paths are remapped so the binary does not embed --out, the Cargo home or the
+# toolchain's directory: for rustc with --remap-path-prefix, and for the C that
+# build scripts compile through the cc crate (ring) with -fmacro-prefix-map in
+# CFLAGS_<target> and CXXFLAGS_<target> (release_cc in release-build-lib.sh);
+# the script fails if the binary still names --out or $HOME. On a Mac it builds
+# for macOS MACOS_MINIMUM (release-build-lib.sh, 26.0) by exporting
+# MACOSX_DEPLOYMENT_TARGET, which rustc and cc both read, so the Mac building
+# a release must itself run macOS 26 or later: build scripts and `cmns
+# version` run binaries built for that minimum. The build runs with GIT_CEILING_DIRECTORIES=--out,
 # so the crate's build script cannot read the commit of a repository that
 # encloses --out (dist/ in this repository, say); it reads SOURCE_COMMIT,
 # which `git archive` fills through export-subst. The script refuses a tree
@@ -39,7 +45,9 @@
 # Cargo config file may set profile.release or build.incremental (scripts/check-release-profile.py);
 # and no CARGO_PROFILE_RELEASE_*, CARGO_INCREMENTAL, CARGO_BUILD_INCREMENTAL,
 # RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS may be
-# set. Only then does it record the build profile, as the one string the
+# set, nor, for the C and C++ that cc compiles, CFLAGS or CXXFLAGS in any form
+# cc reads, CRATE_CC_NO_DEFAULTS or CC_SHELL_ESCAPED_FLAGS (release_env_guard).
+# Only then does it record the build profile, as the one string the
 # verifier accepts.
 #
 # It fails when the binary is not stripped, read from the binary itself

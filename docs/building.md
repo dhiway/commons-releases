@@ -108,7 +108,9 @@ version matches the archive name.
 
 ## Running it
 
-On a Mac, for `aarch64-apple-darwin`:
+On a Mac, for `aarch64-apple-darwin`; the Mac must run macOS 26 or later,
+because build scripts and the version check run binaries built for the 26.0
+minimum (above):
 
 ```sh
 scripts/build-cmns.sh --src ../commons-node --commit <sha> --out dist/cmns-<sha>
@@ -401,8 +403,10 @@ script requires, besides `musl-gcc`:
   linker would look in the host's libraries, which are built for glibc.
 
 It refuses with a plain message when either is missing, before cargo runs.
-Which toolchain provides them for the release is not yet chosen, and no
-Linux node archive has been built with one (below). `build-cmns.sh` needs
+The release's toolchain is chosen (T320.246): musl-cross-make built from
+source (GCC 14.3.0, musl 1.2.5), which the AWS builder installs and names in
+`CC_`, `CXX_`, `AR_` and `CARGO_TARGET_..._LINKER` for the target. No Linux
+node archive has yet been built with it (below). `build-cmns.sh` needs
 neither: `cmns` compiles no C++.
 
 The script also refuses a tree whose two workspaces have different versions,
@@ -436,9 +440,10 @@ run.
   commons-node `59e81de`) the AWS builder built the root workspace and then
   stopped in `libduckdb-sys` 1.20000.1's build script: `failed to find tool
   "x86_64-linux-musl-g++"`. The script now refuses that case before
-  building (above); a C++ musl toolchain has still to be chosen, installed
-  on the builder and proved by a build whose `cmn-http` is fully static and
-  runs a DuckDB query. Before DuckDB, the sidecar's default graph for that target
+  building (above). The toolchain is chosen, musl-cross-make built from
+  source (GCC 14.3.0, musl 1.2.5, T320.246), and the builder installs it; it
+  is still to be proved by a build whose `cmn-http` is fully static and runs
+  a DuckDB query. Before DuckDB, the sidecar's default graph for that target
   compiles C through `cc` in `ring`, `secp256k1-sys` and bundled SQLite
   (`libsqlite3-sys`, through `commons-capabilities`'s `rusqlite`), and adds
   `wasmtime` 50.0.3, `landlock` 0.4.7 and `seccompiler` 0.5.0; `cmn` has

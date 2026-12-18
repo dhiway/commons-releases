@@ -47,12 +47,19 @@
 # C++ compilers that build scripts run (the sidecar compiles DuckDB, which is
 # C++), and the refusal of a binary that names --out or $HOME; the strip
 # warning and the stripped-binary check (scripts/check-stripped.sh);
-# DYLD_FALLBACK_LIBRARY_PATH on a Mac; and deterministic archive metadata.
+# DYLD_FALLBACK_LIBRARY_PATH on a Mac; MACOSX_DEPLOYMENT_TARGET on a Mac,
+# set to MACOS_MINIMUM (26.0, owner ruling 2026-12-18) for rustc and for
+# DuckDB's C++ alike, so the Mac building a release must itself run macOS 26
+# or later (build scripts and the --version check run binaries built for it);
+# and deterministic archive metadata.
 #
 # On Linux the musl target also needs a C++ compiler and C++ standard library
 # built for musl: CXX_<target> or <arch>-linux-musl-g++ on PATH, and
 # CARGO_TARGET_<TARGET>_LINKER naming that toolchain's driver. The script
 # refuses to start the build without them (release_cc in release-build-lib.sh).
+# The release's toolchain is chosen (T320.246): musl-cross-make built from
+# source (GCC 14.3.0, musl 1.2.5), which the AWS builder installs and names
+# in CC_, CXX_, AR_ and CARGO_TARGET_..._LINKER for the target.
 #
 # It also refuses a tree whose two workspaces carry different versions, and
 # one whose SOURCE_COMMIT files (crates/cli and sidecar/cmn-http; `git
@@ -63,8 +70,8 @@
 # requires `cmn <version> (<commit>)` and `cmn-http <version> (<commit>)`.
 #
 # Not proved by this script: that cmn-http, which embeds wasmtime and DuckDB,
-# builds for x86_64-unknown-linux-musl; which C++ musl toolchain the release
-# uses is not yet chosen (docs/building.md, "The node archive").
+# builds for x86_64-unknown-linux-musl with that toolchain (docs/building.md,
+# "The node archive").
 set -euo pipefail
 
 RELEASE_NAME=build-node

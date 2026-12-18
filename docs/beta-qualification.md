@@ -33,8 +33,10 @@ test "$(git -C "$CLI" rev-parse "$CLI_SHA^{commit}")" = "$CLI_SHA"
 ```
 
 On a darwin arm64 host with the pinned toolchain and dependencies cached,
-install Apple's Command Line Tools first (`cc`, `strip`, `otool`, `nm`).
-Both hosts need Git, Bash, tar and the usual POSIX shell utilities, with
+install Apple's Command Line Tools first (`cc`, `strip`, `otool`, `nm`). The
+host must run macOS 26 or later: the build targets macOS 26.0
+(`MACOSX_DEPLOYMENT_TARGET`, building.md), and build scripts and the version
+checks run binaries built for it. Both hosts need Git, Bash, tar and the usual POSIX shell utilities, with
 Python 3.11+ selected as `python3` on PATH:
 
 ```sh
@@ -51,8 +53,10 @@ On a Linux x86_64 worker, setup must already have installed `musl-tools`,
 That is enough for `cmns`. A node archive (`build-node.sh`) also needs a C++
 compiler and C++ standard library built for musl, named by
 `CXX_x86_64_unknown_linux_musl` and `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER`
-(building.md, "The node archive"); which toolchain provides them is not yet
-chosen, and setup installs none.
+(building.md, "The node archive"). The release's toolchain is musl-cross-make
+built from source (GCC 14.3.0, musl 1.2.5; T320.246), which the AWS builder
+installs and names in those variables; a native worker needs the same
+toolchain, and the setup line above does not install it.
 
 ```sh
 TARGET=x86_64-unknown-linux-musl
