@@ -89,18 +89,28 @@ release_export() {
 # Points cargo at $OUT/target and keeps build paths out of the binary: the
 # exported tree becomes $1, the target directory /build/target (build
 # scripts generate sources there, in OUT_DIR; cranelift's carry panic
-# locations into cmn-http), the Cargo home /cargo, the toolchain /rust. The
-# separator is 0x1f, so paths with spaces survive. The sysroot is remapped
-# too: with rust-src installed, the standard library's panic locations name
-# the toolchain's directory. On a Mac, also sets DYLD_FALLBACK_LIBRARY_PATH
-# for rust-objcopy's libLLVM.dylib (build-cmns.sh's header). Sets RUSTC_V.
+# locations into cmn-http, and libduckdb-sys unpacks DuckDB's C++ sources
+# under it), the Cargo home /cargo, the toolchain /rust. The sysroot is
+# remapped too: with rust-src installed, the standard library's panic
+# locations name the toolchain's directory. Sets PATH_MAP (the OLD=NEW pairs,
+# which release_cc gives the C and C++ compilers too) and RUSTC_V. The rustc
+# separator is 0x1f, so a path with spaces would survive there, but the cc
+# crate splits CFLAGS on whitespace, so a path to remap may not contain any.
+# On a Mac, also sets DYLD_FALLBACK_LIBRARY_PATH for rust-objcopy's
+# libLLVM.dylib (build-cmns.sh's header).
 release_env() {
   export CARGO_TARGET_DIR="$OUT/target"
-  CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s\037%s' \
-    "--remap-path-prefix=$OUT/src=$1" \
-    "--remap-path-prefix=$OUT/target=/build/target" \
-    "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
-    "--remap-path-prefix=$(rustc --print sysroot)=/rust")
+  local sysroot pair sep=$'\037'
+  sysroot=$(rustc --print sysroot)
+  PATH_MAP=("$OUT/src=$1" "$OUT/target=/build/target"
+    "${CARGO_HOME:-$HOME/.cargo}=/cargo" "$sysroot=/rust")
+  CARGO_ENCODED_RUSTFLAGS=''
+  for pair in "${PATH_MAP[@]}"; do
+    case "$pair" in
+      *[[:space:]]*) die "cannot remap ${pair%=*}: it contains whitespace, which the C compilers' flags cannot carry" ;;
+    esac
+    CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS${CARGO_ENCODED_RUSTFLAGS:+$sep}--remap-path-prefix=$pair"
+  done
   export CARGO_ENCODED_RUSTFLAGS
   RUSTC_V=$(rustc -V)
   if [ "$HOST_FAMILY" = darwin ]; then
@@ -115,13 +125,51 @@ release_version() {
     | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]==sys.argv[1]))' "$1"
 }
 
+# release_cc TARGET [cxx]: the C (and with cxx, C++) compilers that build
+# scripts run for TARGET through the cc crate, and the path mapping they get.
+#
+# Each PATH_MAP pair is appended to CFLAGS_<target> and CXXFLAGS_<target> as
+# -fmacro-prefix-map=OLD=NEW (GCC 8, Clang 10). That is the one way a build
+# path reaches a release binary from C or C++: __FILE__ (and __builtin_FILE)
+# expands to the source path the cc crate passes, which is absolute, and
+# DuckDB's ALWAYS_ASSERT names it in every build type. Debug information
+# would name it too, but a release has none: cc passes no -g when the profile
+# has no debug info, and release_check_binary proves the binary stripped. The
+# cc crate reads the <target> forms whether or not TARGET is the host, and
+# appends them after its own flags and any CFLAGS or TARGET_CFLAGS.
+#
 # On Linux, ring compiles C with musl-gcc unless the caller chose a compiler.
+# With cxx (the node's sidecar, whose DuckDB is C++), the musl target also
+# needs a C++ compiler and a C++ standard library built for musl, which
+# musl-tools does not have: CXX_<target> names it, else <arch>-linux-musl-g++
+# on PATH (the name the cc crate itself looks for). The cc crate asks rustc
+# to link the C++ library by name only, so the final link must go through
+# that toolchain's driver: CARGO_TARGET_<TARGET>_LINKER must be set, or rustc's
+# default linker would take the host's C++ library, built for glibc.
 release_cc() {
-  local cc_var="CC_${1//-/_}"
+  local t=$1 tu=${1//-/_} pair maps=''
+  local cc_var="CC_$tu" cxx_var="CXX_$tu" cflags_var="CFLAGS_$tu" cxxflags_var="CXXFLAGS_$tu"
   if [ "$HOST_FAMILY" = linux ] && [ -z "${!cc_var:-}" ]; then
     command -v musl-gcc >/dev/null || die "musl-gcc not found; install musl-tools (ring compiles C)"
     export "$cc_var=musl-gcc"
   fi
+  if [ "$HOST_FAMILY" = linux ] && [ "${2:-}" = cxx ]; then
+    local gxx="${t%%-*}-linux-musl-g++" linker_var
+    linker_var=CARGO_TARGET_$(printf '%s' "$t" | tr 'a-z-' 'A-Z_')_LINKER
+    if [ -z "${!cxx_var:-}" ]; then
+      command -v "$gxx" >/dev/null \
+        || die "no C++ compiler for $t: set $cxx_var or put $gxx on PATH (DuckDB in cmn-http is C++, and musl-tools has no C++ compiler; docs/building.md)"
+      export "$cxx_var=$gxx"
+    fi
+    local cxx=${!cxx_var}
+    command -v "${cxx%% *}" >/dev/null || die "$cxx_var is '$cxx', which is not found"
+    [ -n "${!linker_var:-}" ] \
+      || die "$linker_var is not set: name the driver of the C++ toolchain in $cxx_var, which links its C++ library for musl (docs/building.md)"
+  fi
+  for pair in "${PATH_MAP[@]}"; do
+    maps+=" -fmacro-prefix-map=$pair"
+  done
+  export "$cflags_var=${!cflags_var:-}$maps" "$cxxflags_var=${!cxxflags_var:-}$maps"
 }
 
 # release_build LOG WORKSPACE CARGO-ARGS...: a locked release build in

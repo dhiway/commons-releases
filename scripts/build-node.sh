@@ -42,10 +42,17 @@
 # Every check of build-cmns.sh applies, to both workspaces and every binary
 # (its header has the reasons): the environment guard; the release-profile
 # check of both the root and sidecar/ Cargo.toml (scripts/check-release-profile.py);
-# path remapping (the tree becomes /build/commons-node) and the refusal of a
-# binary that names --out or $HOME; the strip warning and the stripped-binary
-# check (scripts/check-stripped.sh); DYLD_FALLBACK_LIBRARY_PATH on a Mac; and
-# deterministic archive metadata.
+# path remapping (the tree becomes /build/commons-node) for rustc and, through
+# -fmacro-prefix-map in CFLAGS_<target> and CXXFLAGS_<target>, for the C and
+# C++ compilers that build scripts run (the sidecar compiles DuckDB, which is
+# C++), and the refusal of a binary that names --out or $HOME; the strip
+# warning and the stripped-binary check (scripts/check-stripped.sh);
+# DYLD_FALLBACK_LIBRARY_PATH on a Mac; and deterministic archive metadata.
+#
+# On Linux the musl target also needs a C++ compiler and C++ standard library
+# built for musl: CXX_<target> or <arch>-linux-musl-g++ on PATH, and
+# CARGO_TARGET_<TARGET>_LINKER naming that toolchain's driver. The script
+# refuses to start the build without them (release_cc in release-build-lib.sh).
 #
 # It also refuses a tree whose two workspaces carry different versions, and
 # one whose SOURCE_COMMIT files (crates/cli and sidecar/cmn-http; `git
@@ -55,8 +62,9 @@
 # the host's own target it runs `cmn --version` and `cmn-http --version` and
 # requires `cmn <version> (<commit>)` and `cmn-http <version> (<commit>)`.
 #
-# Not proved by this script: that cmn-http, which embeds wasmtime, builds for
-# x86_64-unknown-linux-musl (docs/building.md, "The node archive").
+# Not proved by this script: that cmn-http, which embeds wasmtime and DuckDB,
+# builds for x86_64-unknown-linux-musl; which C++ musl toolchain the release
+# uses is not yet chosen (docs/building.md, "The node archive").
 set -euo pipefail
 
 RELEASE_NAME=build-node
@@ -83,7 +91,7 @@ SIDECAR_VERSION=$(release_version cmn-http sidecar)
 echo "build-node: node $VERSION at $SHA, $PROFILE_LINE, $RUSTC_V"
 
 for t in "${TARGETS[@]}"; do
-  release_cc "$t"
+  release_cc "$t" cxx
   release_build "$OUT/cargo-$t.log" . -p commons-node-cli --bin cmn --target "$t"
   release_build "$OUT/cargo-sidecar-$t.log" sidecar -p cmn-http --bin cmn-http --bin commons-workbook-worker --target "$t"
   REL="$OUT/target/$t/release"
