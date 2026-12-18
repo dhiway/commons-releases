@@ -48,6 +48,11 @@ python3 scripts/check-cmns-artifacts.py --out "$OUT" --version "$VERSION" \
 On a Linux x86_64 worker, setup must already have installed `musl-tools`,
 `binutils`, `build-essential`, Python 3.11+, and the Rust target. Setup only:
 `rustup target add --toolchain 1.99.0 x86_64-unknown-linux-musl`.
+That is enough for `cmns`. A node archive (`build-node.sh`) also needs a C++
+compiler and C++ standard library built for musl, named by
+`CXX_x86_64_unknown_linux_musl` and `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER`
+(building.md, "The node archive"); which toolchain provides them is not yet
+chosen, and setup installs none.
 
 ```sh
 TARGET=x86_64-unknown-linux-musl

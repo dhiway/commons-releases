@@ -46,15 +46,35 @@ checks `SHA256SUMS` and signs the manifest ([signing.md](signing.md)).
 - A target that is not native to the host's operating system. The darwin
   targets build on a Mac, and the `linux-musl` targets on Linux.
 - A non-empty `--out`.
+- A path to remap (`--out`, the Cargo home, the toolchain) that contains
+  whitespace: the `cc` crate splits `CFLAGS` and `CXXFLAGS` on it, so the C
+  and C++ compilers could not be given the mapping (below).
 
 It builds the commit's tree from `git archive`, never the working tree, with
 `--locked`. It remaps the build paths so that the binary does not embed them:
 the exported tree, the target directory (build scripts generate sources
-there; cranelift's reach `cmn-http`), the Cargo home and the toolchain. It
+there; cranelift's reach `cmn-http`, and `libduckdb-sys` unpacks DuckDB's C++
+sources there), the Cargo home and the toolchain. It
 remaps `--out`'s physical path, symbolic links resolved, because cargo
 canonicalises a path dependency's location (`cmn-http` reaches
 `crates/client` through `../../`), and on a Mac `/tmp` is a link to
 `/private/tmp`; the leak check searches for both forms of `--out`.
+
+rustc gets the mapping as `--remap-path-prefix`. The C and C++ compilers that
+build scripts run through the `cc` crate get the same pairs as
+`-fmacro-prefix-map=OLD=NEW` (GCC 8 or later, Clang 10 or later), appended to
+`CFLAGS_<target>` and `CXXFLAGS_<target>`, which `cc` reads for the target
+whether or not it is the host. `cc` names each source by its absolute path, so
+`__FILE__` expands to it, and DuckDB's `ALWAYS_ASSERT`
+(`src/include/duckdb/common/assert.hpp`) passes `__FILE__` in every build
+type, unlike `D_ASSERT`, which `NDEBUG` removes: at commons-releases
+`d5eee3e` the Mac `cmn-http` named the target directory through exactly the two
+DuckDB files that use it (`external_file_cache.cpp`,
+`row_group_collection.cpp`). Only the macro map is given: debug information
+would carry the paths too, but a release has none (`cc` passes no `-g` when
+the profile has no debug information, and the binary is checked stripped). `cc`
+1.10 maps paths for C only from cargo's unstable `-Ztrim-paths`, so on stable
+it has to come from the environment.
 It sets `GIT_CEILING_DIRECTORIES` to `--out`, so a crate's build script that
 asks `git rev-parse HEAD` for its commit finds no repository, even when
 `--out` lies inside one (such as `dist/` in this repository, which would
@@ -342,6 +362,26 @@ archive's keys with `component` `node`. The worker is a second binary of the
 so only that archive carries it. `commons-node`'s own self-hosting guide
 installs it 0555 as root; the archive uses 0755 like the other binaries.
 
+Since commons-node `59e81de`, `cmn-http` compiles DuckDB, which is C++, by
+default (`libduckdb-sys` with its `bundled` feature, through
+`commons-capabilities`). On a Mac, Xcode's command-line tools are enough. On
+Linux the musl target needs a C++ compiler and a C++ standard library built
+for musl, and Ubuntu's `musl-tools` has neither, so for the node archive the
+script requires, besides `musl-gcc`:
+
+- `CXX_<target>` (for example `CXX_x86_64_unknown_linux_musl`) naming the
+  C++ compiler, or else `<arch>-linux-musl-g++` on `PATH`, the name the `cc`
+  crate itself looks for;
+- `CARGO_TARGET_<TARGET>_LINKER` (for example
+  `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER`) naming that toolchain's
+  driver. `cc` asks rustc to link `stdc++` by name only, so rustc's default
+  linker would look in the host's libraries, which are built for glibc.
+
+It refuses with a plain message when either is missing, before cargo runs.
+Which toolchain provides them for the release is not yet chosen, and no
+Linux node archive has been built with one (below). `build-cmns.sh` needs
+neither: `cmns` compiles no C++.
+
 The script also refuses a tree whose two workspaces have different versions,
 and one whose `crates/cli/SOURCE_COMMIT` and `sidecar/cmn-http/SOURCE_COMMIT`
 do not hold the commit after `git archive`: those files are where the two
@@ -368,8 +408,14 @@ run.
 - **Release profiles.** Both workspaces of commons-node `b339d1d` set
   `lto = true`, `codegen-units = 1` and `strip = true` with nothing that
   weakens them; the script refuses the build otherwise.
-- **`x86_64-unknown-linux-musl`: not proved.** No build of `cmn` or
-  `cmn-http` for musl has run. The sidecar's default graph for that target
+- **`x86_64-unknown-linux-musl`: not proved.** No build of `cmn-http` for
+  musl has completed. On 2026-12-18 (T320.241, commons-releases `d5eee3e`,
+  commons-node `59e81de`) the AWS builder built the root workspace and then
+  stopped in `libduckdb-sys` 1.20000.1's build script: `failed to find tool
+  "x86_64-linux-musl-g++"`. The script now refuses that case before
+  building (above); a C++ musl toolchain has still to be chosen, installed
+  on the builder and proved by a build whose `cmn-http` is fully static and
+  runs a DuckDB query. Before DuckDB, the sidecar's default graph for that target
   compiles C through `cc` in `ring`, `secp256k1-sys` and bundled SQLite
   (`libsqlite3-sys`, through `commons-capabilities`'s `rusqlite`), and adds
   `wasmtime` 50.0.3, `landlock` 0.4.7 and `seccompiler` 0.5.0; `cmn` has
