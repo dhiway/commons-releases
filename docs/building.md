@@ -76,6 +76,21 @@ the profile has no debug information, and the binary is checked stripped). `cc`
 1.10 maps paths for C only from cargo's unstable `-Ztrim-paths`, so on stable
 it has to come from the environment.
 
+On a Mac it builds for macOS 26.0 and later (owner ruling, 2026-12-18:
+"macOS 26.0 for the node"; `cmns` follows it). `MACOS_MINIMUM` in
+`release-build-lib.sh` holds the value, and the build exports it as
+`MACOSX_DEPLOYMENT_TARGET`, replacing whatever the caller set. rustc and the
+`cc` crate both read that variable, so the Rust code and the C and C++ that
+build scripts compile target one minimum. Without it, rustc 1.99.0 used its
+default, 11.0, which is what the binary's `LC_BUILD_VERSION` said, while `cc`
+used the SDK's version (`xcrun --show-sdk-version`): DuckDB's objects in the
+2026-12-18 trial below were built with `-mmacosx-version-min=27.3`. The
+qualification checks (`check-cmns-artifacts.py`, `check-node-artifacts.py`)
+read the `minos` of each Mac binary's `LC_BUILD_VERSION`, the field
+`otool -l` prints, and refuse anything but `MACOS_MINIMUM` (also defined in
+`check-cmns-artifacts.py`; a test keeps the two equal). They read it from the
+file, so a Mac archive is checked on any host.
+
 It sets `GIT_CEILING_DIRECTORIES` to `--out`, so a crate's build script that
 asks `git rev-parse HEAD` for its commit finds no repository, even when
 `--out` lies inside one (such as `dist/` in this repository, which would
