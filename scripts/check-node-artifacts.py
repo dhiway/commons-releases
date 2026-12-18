@@ -22,7 +22,10 @@ It checks:
   build_profile and rustc (and note only with --allow-note, for a proof);
 - each binary in the archive is byte for byte the one in target/T/release/,
   and its header is the target's format and architecture; on macOS its
-  LC_BUILD_VERSION minos is MACOS_MINIMUM (26.0, release-build-lib.sh).
+  LC_BUILD_VERSION minos is MACOS_MINIMUM (26.0, release-build-lib.sh);
+- on a Linux musl target, that cmn-http's PT_GNU_STACK memsz, which musl
+  uses as every thread's default stack size, is at least 8 MiB (DuckDB needs
+  it; MUSL_THREAD_STACK below). cmn and the worker carry no DuckDB.
 
 On the target's own host it also checks each binary is stripped and, on
 Linux, statically linked, and runs `cmn --version` and `cmn-http --version`,
@@ -43,6 +46,7 @@ import json
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -57,6 +61,40 @@ require, digest, PROFILE, TARGETS = cmns.require, cmns.digest, cmns.PROFILE, cmn
 
 WORKER = "commons-workbook-runtime/commons-workbook-worker"
 INFO_KEYS = {"component", "version", "commit", "target", "build_profile", "rustc"}
+# musl gives a thread with no stack size of its own 128 KiB, or the memsz of
+# the binary's PT_GNU_STACK when that is larger (up to 8 MiB). DuckDB on such
+# a thread crashed at expression depth 100 (T320.246's probe), so cmn-http
+# links with -z stack-size=8388608 on musl (commons-node, T320.248).
+MUSL_THREAD_STACK = 8 << 20
+PT_GNU_STACK = 0x6474E551
+
+
+def gnu_stack_size(binary):
+    """The p_memsz of a little-endian 64-bit ELF's one PT_GNU_STACK, read from
+    the program headers so that it is checked on any host."""
+    with binary.open("rb") as stream:
+        header = stream.read(64)
+        require(len(header) == 64, f"{binary.name}: truncated ELF header")
+        (phoff,) = struct.unpack_from("<Q", header, 32)
+        phentsize, phnum = struct.unpack_from("<HH", header, 54)
+        require(phentsize >= 56 and phnum != 0xFFFF,
+                f"{binary.name}: unexpected ELF program header table")
+        stream.seek(phoff)
+        table = stream.read(phentsize * phnum)
+    require(len(table) == phentsize * phnum, f"{binary.name}: truncated ELF program headers")
+    sizes = [struct.unpack_from("<Q", table, offset + 40)[0]
+             for offset in range(0, len(table), phentsize)
+             if struct.unpack_from("<I", table, offset)[0] == PT_GNU_STACK]
+    require(len(sizes) == 1, f"{binary.name} must carry exactly one PT_GNU_STACK program header")
+    return sizes[0]
+
+
+def check_thread_stack(binary, relative):
+    size = gnu_stack_size(binary)
+    require(size >= MUSL_THREAD_STACK,
+            f"{relative} has PT_GNU_STACK memsz {size}, below {MUSL_THREAD_STACK}: musl then "
+            "gives its threads a default stack smaller than the 8 MiB DuckDB needs; it must "
+            "link with -z stack-size=8388608 (commons-node T320.248)")
 
 
 def binaries(target):
@@ -133,6 +171,9 @@ def qualify(out, version, commit, target, allow_note=False, team_id=None):
             built = out / "target" / target / "release" / Path(relative).name
             require(built.is_file() and digest(built) == digest(binary),
                     f"archive {relative} differs from build output")
+            if relative == "cmn-http" and target.endswith("-linux-musl"):
+                cmns.check_header(binary, target)
+                check_thread_stack(binary, relative)
             if not native:
                 cmns.check_header(binary, target)
                 continue

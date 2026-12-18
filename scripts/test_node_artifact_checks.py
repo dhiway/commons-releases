@@ -30,6 +30,9 @@ COMMIT = "2" * 40
 VERSION = "0.9.49"
 HOST = node.TARGETS.get((node.platform.system(), node.platform.machine()))
 OTHER = "x86_64-unknown-linux-musl" if HOST == "aarch64-apple-darwin" else "aarch64-apple-darwin"
+# A Linux fixture stands in for a static musl cmn-http, whose thread stack the
+# check requires (node.MUSL_THREAD_STACK).
+LINUX_FIXTURE_FLAGS = ["-static", f"-Wl,-z,stack-size={node.MUSL_THREAD_STACK}"]
 FIXTURE = r'''#include <libgen.h>
 #include <stdio.h>
 #include <string.h>
@@ -50,7 +53,7 @@ def compile_fixture(directory, output, version, commit):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "v.h").write_text(f'#define VERSION "{version}"\n#define COMMIT "{commit}"\n')
     (directory / "fixture.c").write_text(FIXTURE)
-    compiler = ["cc", "-static"] if node.platform.system() == "Linux" else [
+    compiler = ["cc", *LINUX_FIXTURE_FLAGS] if node.platform.system() == "Linux" else [
         "cc", f"-mmacosx-version-min={node.cmns.MACOS_MINIMUM}"]
     subprocess.run([*compiler, "-O1", str(directory / "fixture.c"), "-o", str(output)], check=True)
     subprocess.run(["strip", str(output)], check=True)
@@ -67,14 +70,26 @@ def macho_header(minos, platform_id=1):
     return bytes(header)
 
 
+def elf_header(stacks=(node.MUSL_THREAD_STACK,)):
+    """An x86_64 ELF executable header and program header table holding a
+    PT_LOAD and a PT_GNU_STACK of each memsz in stacks; not runnable."""
+    types = [(1, 0)] + [(node.PT_GNU_STACK, size) for size in stacks]
+    data = bytearray(64 + 56 * len(types))
+    data[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<HH", data, 16, 2, 62)
+    struct.pack_into("<Q", data, 32, 64)
+    struct.pack_into("<HH", data, 54, 56, len(types))
+    for index, (kind, memsz) in enumerate(types):
+        struct.pack_into("<I", data, 64 + 56 * index, kind)
+        struct.pack_into("<Q", data, 64 + 56 * index + 40, memsz)
+    return bytes(data)
+
+
 def fake_header(target):
     """A header that check_header accepts for a target; not runnable."""
     if target == "aarch64-apple-darwin":
         return macho_header(node.cmns.MACOS_MINIMUM)
-    header = bytearray(32)
-    header[:6] = b"\x7fELF\x02\x01"
-    struct.pack_into("<HH", header, 16, 2, 62)
-    return bytes(header)
+    return elf_header()
 
 
 def clean_environment(**extra):
@@ -220,6 +235,38 @@ class NodeArchiveChecks(unittest.TestCase):
                 self.pack(pax=("cmn", records))
                 with self.assertRaisesRegex(ValueError, "cmn has extended headers"):
                     self.qualify()
+
+    def test_musl_cmn_http_thread_stack_below_8_mib_refused(self):
+        # Read from the program headers, so checked on any host; the archive
+        # is treated as another host's so that no fixture header is run.
+        target = "x86_64-unknown-linux-musl"
+        self.use(target)
+        release = self.out / "target" / target / "release"
+        stack = node.MUSL_THREAD_STACK
+        cases = (
+            ("cmn-http", (stack,), None),
+            ("cmn-http", (2 * stack,), None),
+            ("cmn", (0,), None),
+            ("commons-workbook-worker", (0,), None),
+            ("cmn-http", (0,), "cmn-http has PT_GNU_STACK memsz 0, below 8388608"),
+            ("cmn-http", (128 << 10,), "memsz 131072, below 8388608"),
+            ("cmn-http", (stack - 1,), "memsz 8388607, below 8388608"),
+            ("cmn-http", (), "exactly one PT_GNU_STACK"),
+            ("cmn-http", (stack, stack), "exactly one PT_GNU_STACK"),
+        )
+        for name, stacks, refusal in cases:
+            with self.subTest(name=name, stacks=stacks):
+                for relative in node.binaries(target):
+                    (release / Path(relative).name).write_bytes(elf_header())
+                (release / name).write_bytes(elf_header(stacks))
+                self.pack()
+                with patch.object(node.platform, "system", return_value="TEST"), \
+                        patch("sys.stdout", io.StringIO()):
+                    if refusal is None:
+                        self.qualify()
+                    else:
+                        with self.assertRaisesRegex(ValueError, refusal):
+                            self.qualify()
 
     def test_member_set_follows_the_target(self):
         self.assertEqual(node.binaries("aarch64-apple-darwin"), ["cmn", "cmn-http"])
@@ -408,7 +455,8 @@ class BuildNodeScript(unittest.TestCase):
                                   os.environ["PATH"]]),
             CARGO_HOME=str(self.root / "cargo-home"),
             FIXTURE_C=str(self.tools / "fixture.c"),
-            FIXTURE_CFLAGS="-static" if node.platform.system() == "Linux" else "")
+            FIXTURE_CFLAGS=" ".join(LINUX_FIXTURE_FLAGS) if node.platform.system() == "Linux"
+            else "")
         environment = {key: value for key, value in environment.items() if value is not None}
         return subprocess.run(["bash", str(SCRIPTS / "build-node.sh"), "--src", str(self.src),
                                "--commit", "HEAD", "--out", str(out or self.root / "dist/out")],

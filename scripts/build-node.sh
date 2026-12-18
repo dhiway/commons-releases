@@ -48,7 +48,8 @@
 # C++), and the refusal of a binary that names --out or $HOME; the strip
 # warning and the stripped-binary check (scripts/check-stripped.sh);
 # DYLD_FALLBACK_LIBRARY_PATH on a Mac; MACOSX_DEPLOYMENT_TARGET on a Mac,
-# set to MACOS_MINIMUM (26.0, owner ruling 2026-12-18) for rustc and for
+# set to MACOS_MINIMUM (26.0, owner ruling 2026-12-18, as for cmns; the
+# check refuses any other) for rustc and for
 # DuckDB's C++ alike, so the Mac building a release must itself run macOS 26
 # or later (build scripts and the --version check run binaries built for it);
 # and deterministic archive metadata.
@@ -73,7 +74,9 @@
 # For x86_64-unknown-linux-musl with that toolchain the node was built once,
 # at commons-releases 06ff8a0, with static-pie binaries. Not proved: DuckDB
 # running inside that cmn-http, and a Linux build at ea5e7b7 or later
-# (docs/building.md, "What is known about each target").
+# (docs/building.md, "What is known about each target"). That cmn-http has
+# musl's 128 KiB default thread stack, which check-node-artifacts.py refuses:
+# a musl cmn-http must link with -z stack-size=8388608 (commons-node T320.248).
 set -euo pipefail
 
 RELEASE_NAME=build-node

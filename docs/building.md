@@ -83,8 +83,9 @@ the profile has no debug information, and the binary is checked stripped). `cc`
 1.10 maps paths for C only from cargo's unstable `-Ztrim-paths`, so on stable
 it has to come from the environment.
 
-On a Mac it builds for macOS 26.0 and later (owner ruling, 2026-12-18:
-"macOS 26.0 for the node"; `cmns` follows it). `MACOS_MINIMUM` in
+On a Mac it builds for macOS 26.0 and later, and the checks hold it there,
+for the node and `cmns` alike (owner, 2026-12-18: "macOS 26.0 for the node",
+then "cmns can also move to 26.0"). `MACOS_MINIMUM` in
 `release-build-lib.sh` holds the value, and the build exports it as
 `MACOSX_DEPLOYMENT_TARGET`, replacing whatever the caller set. rustc and the
 `cc` crate both read that variable, so the Rust code and the C and C++ that
@@ -431,7 +432,21 @@ python3 scripts/check-node-artifacts.py --out dist/node-<sha> --version <version
 `check-node-artifacts.py` checks the exact members, their types, modes and
 ownership, `BUILD-INFO.json` (a `note` only with `--allow-note`, for a
 proof), `assets.json` and `SHA256SUMS` against the bytes, and that each
-archived binary is the one in `target/`. On the target's own host it also
+archived binary is the one in `target/`.
+
+For a Linux musl archive it also refuses a `cmn-http` whose `PT_GNU_STACK`
+program header has a memsz below 8 MiB (8,388,608). musl gives a thread
+created without its own stack size 128 KiB, raised to that memsz when it is
+larger (to at most 8 MiB; musl 1.2.5, `__init_tls.c`). DuckDB on such a
+thread crashed at expression depth 100 on musl's default (T320.246's probe),
+so `cmn-http` links with `-Wl,-z,stack-size=8388608` on musl targets
+(commons-node, T320.248). The check reads the program headers from the file,
+so it runs on any host. Only `cmn-http` is checked: `cmn` and the workbook
+worker carry no DuckDB. The one musl archive built so far (commons-node
+`59e81de`, below) has memsz 0 and is refused; a beta is built from a
+commons-node head that has the fix.
+
+On the target's own host it also
 checks stripping, static Linux linkage and the two `--version` lines; on
 another host it reads the binaries' headers and says which checks did not
 run.
@@ -458,7 +473,8 @@ run.
   SHA-256 `11251f412a1f19c52152ad3d8d6229330cdee9f50e94593fe5549903280efa5c`.
   In it `cmn`, `cmn-http` and the workbook worker are static-pie with no
   `INTERP`, no `NEEDED`, no symbol table, no debug sections and no build
-  paths. Not proved: that DuckDB runs inside that musl `cmn-http` (only a
+  paths. Its `cmn-http` has a `PT_GNU_STACK` memsz of 0, so the stack check
+  (above) refuses that archive. Not proved: that DuckDB runs inside that musl `cmn-http` (only a
   separate probe ran), and a Linux build at `ea5e7b7` or any later commit of
   this repository (none has run). Besides DuckDB, the sidecar's default
   graph for that target compiles C through `cc` in `ring`, `secp256k1-sys`
