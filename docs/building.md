@@ -403,11 +403,17 @@ script requires, besides `musl-gcc`:
   linker would look in the host's libraries, which are built for glibc.
 
 It refuses with a plain message when either is missing, before cargo runs.
+The script reads only these forms: `CC_<target>` and `CXX_<target>` with the
+target's dashes as underscores, and `CARGO_TARGET_<TARGET>_LINKER`. It does
+not look at `CC`, `CXX`, `TARGET_CXX` or the dashed-target forms, which the
+`cc` crate also reads, so name the toolchain in the forms above.
 The release's toolchain is chosen (T320.246): musl-cross-make built from
 source (GCC 14.3.0, musl 1.2.5), which the AWS builder installs and names in
-`CC_`, `CXX_`, `AR_` and `CARGO_TARGET_..._LINKER` for the target. No Linux
-node archive has yet been built with it (below). `build-cmns.sh` needs
-neither: `cmns` compiles no C++.
+`CC_x86_64_unknown_linux_musl`, `CXX_x86_64_unknown_linux_musl`,
+`AR_x86_64_unknown_linux_musl` and
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER`. One Linux node archive has
+been built with it, at an earlier commit of this repository (below).
+`build-cmns.sh` needs neither: `cmns` compiles no C++.
 
 The script also refuses a tree whose two workspaces have different versions,
 and one whose `crates/cli/SOURCE_COMMIT` and `sidecar/cmn-http/SOURCE_COMMIT`
@@ -435,23 +441,33 @@ run.
 - **Release profiles.** Both workspaces of commons-node `b339d1d` set
   `lto = true`, `codegen-units = 1` and `strip = true` with nothing that
   weakens them; the script refuses the build otherwise.
-- **`x86_64-unknown-linux-musl`: not proved.** No build of `cmn-http` for
-  musl has completed. On 2026-12-18 (T320.241, commons-releases `d5eee3e`,
-  commons-node `59e81de`) the AWS builder built the root workspace and then
-  stopped in `libduckdb-sys` 1.20000.1's build script: `failed to find tool
+- **`x86_64-unknown-linux-musl`: built once, not fully proved.** On
+  2026-12-18 (T320.241, commons-releases `d5eee3e`, commons-node `59e81de`)
+  the AWS builder built the root workspace and then stopped in
+  `libduckdb-sys` 1.20000.1's build script: `failed to find tool
   "x86_64-linux-musl-g++"`. The script now refuses that case before
-  building (above). The toolchain is chosen, musl-cross-make built from
-  source (GCC 14.3.0, musl 1.2.5, T320.246), and the builder installs it; it
-  is still to be proved by a build whose `cmn-http` is fully static and runs
-  a DuckDB query. Before DuckDB, the sidecar's default graph for that target
-  compiles C through `cc` in `ring`, `secp256k1-sys` and bundled SQLite
-  (`libsqlite3-sys`, through `commons-capabilities`'s `rusqlite`), and adds
-  `wasmtime` 50.0.3, `landlock` 0.4.7 and `seccompiler` 0.5.0; `cmn` has
-  `ring` and `secp256k1-sys`. None of those crates' sources has a
-  musl-specific branch. The only musl build proved is `cmns`'s (T320.64).
-  The first Linux run of `build-node.sh` on the builder is the proof; until
-  then the Linux node archive is unproved. `cmn-http`'s workbook worker uses
-  Landlock and seccomp at run time, which the host must permit.
+  building (above). T320.246 then gave the builder musl-cross-make built from
+  source: commit `33ed1915d66485ac9a5efd5995410bca6cd8ff26`, GCC 14.3.0,
+  binutils 2.44, musl 1.2.5, toolchain archive SHA-256
+  `0dae75fc7edba4494e4d790a8cc58fe4f06730abb8408f3a36aede6fd4e4af86`
+  (builder head `e50acdc`, under review and not pushed when this was
+  written). One AWS release run of `build-node.sh` for this target, with
+  commons-releases `06ff8a0263870640d9161d73efc4896087a39e7b` and commons-node
+  `59e81de0adabbeabf0c0bb53ba74e6d3dffda5c2`, exited 0 and produced
+  `commons-node-0.9.55-x86_64-unknown-linux-musl.tar.gz`, 94,989,512 bytes,
+  SHA-256 `11251f412a1f19c52152ad3d8d6229330cdee9f50e94593fe5549903280efa5c`.
+  In it `cmn`, `cmn-http` and the workbook worker are static-pie with no
+  `INTERP`, no `NEEDED`, no symbol table, no debug sections and no build
+  paths. Not proved: that DuckDB runs inside that musl `cmn-http` (only a
+  separate probe ran), and a Linux build at `ea5e7b7` or any later commit of
+  this repository (none has run). Besides DuckDB, the sidecar's default
+  graph for that target compiles C through `cc` in `ring`, `secp256k1-sys`
+  and bundled SQLite (`libsqlite3-sys`, through `commons-capabilities`'s
+  `rusqlite`), and adds `wasmtime` 50.0.3, `landlock` 0.4.7 and
+  `seccompiler` 0.5.0; `cmn` has `ring` and `secp256k1-sys`. None of those
+  crates' sources has a musl-specific branch. Before that run, the only musl
+  build was `cmns`'s (T320.64). `cmn-http`'s workbook worker uses Landlock
+  and seccomp at run time, which the host must permit.
 
 ### First build, 2026-12-03 (T320.123)
 
@@ -529,7 +545,8 @@ objects (`ring`, DuckDB) were compiled for 27.3. With the macOS 26.0 minimum
   `check-node-artifacts.py --allow-note` qualified it and refuses the
   earlier node build (`cmn has macOS minimum (minos) 11.0`).
 
-`x86_64-unknown-linux-musl` is still not proved (above).
+`x86_64-unknown-linux-musl` was built once, at `06ff8a0`, and is not fully
+proved (above).
 
 ## Signing and notarising the macOS binaries
 

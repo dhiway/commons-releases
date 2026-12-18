@@ -54,7 +54,8 @@
 # and deterministic archive metadata.
 #
 # On Linux the musl target also needs a C++ compiler and C++ standard library
-# built for musl: CXX_<target> or <arch>-linux-musl-g++ on PATH, and
+# built for musl: CXX_<target> (the underscored form; the script reads no
+# other) or <arch>-linux-musl-g++ on PATH, and
 # CARGO_TARGET_<TARGET>_LINKER naming that toolchain's driver. The script
 # refuses to start the build without them (release_cc in release-build-lib.sh).
 # The release's toolchain is chosen (T320.246): musl-cross-make built from
@@ -69,9 +70,10 @@
 # the host's own target it runs `cmn --version` and `cmn-http --version` and
 # requires `cmn <version> (<commit>)` and `cmn-http <version> (<commit>)`.
 #
-# Not proved by this script: that cmn-http, which embeds wasmtime and DuckDB,
-# builds for x86_64-unknown-linux-musl with that toolchain (docs/building.md,
-# "The node archive").
+# For x86_64-unknown-linux-musl with that toolchain the node was built once,
+# at commons-releases 06ff8a0, with static-pie binaries. Not proved: DuckDB
+# running inside that cmn-http, and a Linux build at ea5e7b7 or later
+# (docs/building.md, "What is known about each target").
 set -euo pipefail
 
 RELEASE_NAME=build-node
