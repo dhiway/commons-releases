@@ -25,7 +25,8 @@
 # build scripts compile through the cc crate (ring) with -fmacro-prefix-map in
 # CFLAGS_<target> and CXXFLAGS_<target> (release_cc in release-build-lib.sh);
 # the script fails if the binary still names --out or $HOME. On a Mac it builds
-# for macOS MACOS_MINIMUM (release-build-lib.sh, 26.0) by exporting
+# for macOS MACOS_MINIMUM (release-build-lib.sh, 26.0, owner 2026-12-18: "cmns
+# can also move to 26.0"; check-cmns-artifacts.py refuses any other) by exporting
 # MACOSX_DEPLOYMENT_TARGET, which rustc and cc both read, so the Mac building
 # a release must itself run macOS 26 or later: build scripts and `cmns
 # version` run binaries built for that minimum. The build runs with GIT_CEILING_DIRECTORIES=--out,

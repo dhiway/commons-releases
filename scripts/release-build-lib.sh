@@ -11,8 +11,9 @@ die() { echo "$RELEASE_NAME: $*" >&2; exit 1; }
 # true.
 PROFILE_LINE="release: lto=true, codegen-units=1, strip=true"
 
-# The oldest macOS a release binary runs on (owner ruling 2026-12-18: "macOS
-# 26.0 for the node"; cmns follows it). release_env exports it as
+# The oldest macOS a release binary runs on, for the node and cmns alike
+# (owner, 2026-12-18: "macOS 26.0 for the node", then "cmns can also move to
+# 26.0"). release_env exports it as
 # MACOSX_DEPLOYMENT_TARGET, which rustc and the cc crate both read, so the
 # Rust code and the C and C++ that build scripts compile (DuckDB) are built
 # for one minimum; without it rustc uses its own default (11.0) and cc the

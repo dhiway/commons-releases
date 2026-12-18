@@ -31,8 +31,8 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 PROFILE = "release: lto=true, codegen-units=1, strip=true"
-# MACOS_MINIMUM in release-build-lib.sh (owner ruling 2026-12-18): the only
-# minos a macOS release binary may carry.
+# MACOS_MINIMUM in release-build-lib.sh: the only minos a macOS release
+# binary, cmns or the node's, may carry (owner, 2026-12-18).
 MACOS_MINIMUM = "26.0"
 NOTARIZATION = "NOTARIZATION.json"
 ENTITLEMENTS = SCRIPTS / "entitlements"
