@@ -36,11 +36,15 @@ class ArtifactChecks(unittest.TestCase):
                           + VERSION + '\\"}"); return 0; }\n'
                           'int main(void) { return emit_version(); }\n')
         cls.unstripped = root / "debug"
-        compiler = ["cc", "-static"] if artifacts.platform.system() == "Linux" else ["cc"]
-        subprocess.run([*compiler, "-g", "-O0", str(source), "-o", str(cls.unstripped)], check=True)
+        cls.compiler = ["cc", "-static"] if artifacts.platform.system() == "Linux" else ["cc"]
+        minimum = [] if artifacts.platform.system() == "Linux" else [
+            f"-mmacosx-version-min={artifacts.MACOS_MINIMUM}"]
+        subprocess.run([*cls.compiler, *minimum, "-g", "-O0", str(source), "-o",
+                        str(cls.unstripped)], check=True)
         cls.stripped = root / "stripped"
         shutil.copyfile(cls.unstripped, cls.stripped)
         subprocess.run(["strip", str(cls.stripped)], check=True)
+        cls.source = source
 
     @classmethod
     def tearDownClass(cls):
@@ -184,6 +188,46 @@ class ArtifactChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     artifacts.check_binary(self.binary, target, VERSION)
 
+    def test_macos_minimum_must_be_the_release_minimum(self):
+        def header(commands):
+            data = bytearray(32)
+            data[:4] = b"\xcf\xfa\xed\xfe"
+            struct.pack_into("<IIIII", data, 4, 0x100000C, 0, 2, len(commands),
+                             sum(len(command) for command in commands))
+            return bytes(data) + b"".join(commands)
+
+        def build_version(major, minor, platform_id=1):
+            return struct.pack("<IIIIII", 0x32, 24, platform_id, major << 16 | minor << 8,
+                               27 << 16, 0)
+
+        wanted = tuple(int(part) for part in artifacts.MACOS_MINIMUM.split("."))
+        for commands, refusal in (
+            ([build_version(*wanted)], None),
+            ([build_version(11, 0)], "minimum \\(minos\\) 11.0, expected "),
+            ([build_version(27, 3)], "minimum \\(minos\\) 27.3, expected "),
+            ([], "exactly one macOS LC_BUILD_VERSION"),
+            ([build_version(*wanted, platform_id=2)], "exactly one macOS LC_BUILD_VERSION"),
+            ([build_version(*wanted), build_version(*wanted)], "exactly one macOS"),
+            ([struct.pack("<IIII", 0x24, 16, wanted[0] << 16, 0)], "exactly one macOS"),
+        ):
+            with self.subTest(commands=commands):
+                self.binary.write_bytes(header(commands))
+                if refusal is None:
+                    artifacts.check_header(self.binary, "aarch64-apple-darwin")
+                else:
+                    with self.assertRaisesRegex(ValueError, refusal):
+                        artifacts.check_header(self.binary, "aarch64-apple-darwin")
+
+    @unittest.skipUnless(artifacts.platform.system() == "Darwin", "a macOS linker's output")
+    def test_native_binary_for_another_macos_minimum_refused(self):
+        # What a build without MACOSX_DEPLOYMENT_TARGET gives: rustc's default.
+        subprocess.run([*self.compiler, "-mmacosx-version-min=11.0", str(self.source), "-o",
+                        str(self.binary)], check=True)
+        subprocess.run(["strip", str(self.binary)], check=True)
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "cmns has macOS minimum \\(minos\\) 11.0"):
+            self.qualify()
+
     def test_dynamic_elf_refused(self):
         header = bytearray(32)
         header[:6] = b"\x7fELF\x02\x01"
@@ -260,8 +304,9 @@ class ArtifactChecks(unittest.TestCase):
 
     def test_builder_profile_matches_verifier(self):
         repository = SCRIPTS.parent
-        self.assertIn(f'PROFILE_LINE="{artifacts.PROFILE}"',
-                      (SCRIPTS / "release-build-lib.sh").read_text())
+        library = (SCRIPTS / "release-build-lib.sh").read_text()
+        self.assertIn(f'PROFILE_LINE="{artifacts.PROFILE}"', library)
+        self.assertIn(f'\nMACOS_MINIMUM="{artifacts.MACOS_MINIMUM}"\n', library)
         self.assertIn(f'RELEASE_PROFILE: &str = "{artifacts.PROFILE}";',
                       (repository / "verifier/src/manifest.rs").read_text())
 

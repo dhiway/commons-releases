@@ -141,7 +141,8 @@ class Notarize(unittest.TestCase):
             fixtures.compile_fixture(root, cls.binary, VERSION, COMMIT)
         else:
             (root / "cmns.c").write_text(CMNS_FIXTURE)
-            subprocess.run(["cc", "-O1", str(root / "cmns.c"), "-o", str(cls.binary)], check=True)
+            subprocess.run(["cc", f"-mmacosx-version-min={cmns.MACOS_MINIMUM}", "-O1",
+                            str(root / "cmns.c"), "-o", str(cls.binary)], check=True)
             subprocess.run(["strip", str(cls.binary)], check=True)
 
     @classmethod

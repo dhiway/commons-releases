@@ -50,20 +50,30 @@ def compile_fixture(directory, output, version, commit):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "v.h").write_text(f'#define VERSION "{version}"\n#define COMMIT "{commit}"\n')
     (directory / "fixture.c").write_text(FIXTURE)
-    compiler = ["cc", "-static"] if node.platform.system() == "Linux" else ["cc"]
+    compiler = ["cc", "-static"] if node.platform.system() == "Linux" else [
+        "cc", f"-mmacosx-version-min={node.cmns.MACOS_MINIMUM}"]
     subprocess.run([*compiler, "-O1", str(directory / "fixture.c"), "-o", str(output)], check=True)
     subprocess.run(["strip", str(output)], check=True)
 
 
+def macho_header(minos, platform_id=1):
+    """An arm64 Mach-O executable header with one LC_BUILD_VERSION; not runnable."""
+    major, minor = (int(part) for part in minos.split("."))
+    header = bytearray(32 + 24)
+    header[:4] = b"\xcf\xfa\xed\xfe"
+    struct.pack_into("<IIIII", header, 4, 0x100000C, 0, 2, 1, 24)
+    struct.pack_into("<IIIIII", header, 32, 0x32, 24, platform_id, major << 16 | minor << 8,
+                     27 << 16, 0)
+    return bytes(header)
+
+
 def fake_header(target):
-    """32 bytes that check_header accepts for a target; not runnable."""
-    header = bytearray(32)
+    """A header that check_header accepts for a target; not runnable."""
     if target == "aarch64-apple-darwin":
-        header[:4] = b"\xcf\xfa\xed\xfe"
-        struct.pack_into("<III", header, 4, 0x100000C, 0, 2)
-    else:
-        header[:6] = b"\x7fELF\x02\x01"
-        struct.pack_into("<HH", header, 16, 2, 62)
+        return macho_header(node.cmns.MACOS_MINIMUM)
+    header = bytearray(32)
+    header[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<HH", header, 16, 2, 62)
     return bytes(header)
 
 
@@ -405,15 +415,21 @@ class BuildNodeScript(unittest.TestCase):
                               env=environment, capture_output=True, text=True)
 
     def test_builds_an_archive_the_check_qualifies(self):
+        # The stand-in's compiler reads MACOSX_DEPLOYMENT_TARGET, as rustc and
+        # the cc crate do; on a Mac the check then refuses any minimum but the
+        # release's, so the script must set it whatever the caller set.
         commit = self.source()
-        result = self.build()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        out = self.root / "dist/out"
-        with patch.dict(os.environ, CARGO_HOME=str(self.root / "cargo-home")):
-            node.qualify(out, VERSION, commit, HOST)
-        with tarfile.open(out / f"commons-node-{VERSION}-{HOST}.tar.gz") as bundle:
-            info = json.load(bundle.extractfile(f"commons-node-{VERSION}-{HOST}/BUILD-INFO.json"))
-        self.assertEqual(info["commit"], commit)
+        for n, caller in enumerate((None, "15.0")):
+            with self.subTest(MACOSX_DEPLOYMENT_TARGET=caller):
+                out = self.root / f"dist/out{n}"
+                result = self.build(out=out, MACOSX_DEPLOYMENT_TARGET=caller)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                with patch.dict(os.environ, CARGO_HOME=str(self.root / "cargo-home")):
+                    node.qualify(out, VERSION, commit, HOST)
+                with tarfile.open(out / f"commons-node-{VERSION}-{HOST}.tar.gz") as bundle:
+                    info = json.load(bundle.extractfile(
+                        f"commons-node-{VERSION}-{HOST}/BUILD-INFO.json"))
+                self.assertEqual(info["commit"], commit)
 
     def test_refuses_a_binary_naming_out_by_either_path(self):
         # --out is reached through a symbolic link, as /tmp is on a Mac. Cargo
