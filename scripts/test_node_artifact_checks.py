@@ -40,10 +40,13 @@ FIXTURE = r'''#include <libgen.h>
 #ifndef LEAK
 #define LEAK ""
 #endif
+#ifndef CLIENT_COMMIT
+#define CLIENT_COMMIT COMMIT
+#endif
 int main(int c, char **v) {
   if (c == 2 && !strcmp(v[1], "--version")) { printf("%s %s (%s)\n", basename(v[0]), VERSION, COMMIT); return 0; }
   if (c == 3 && !strcmp(v[1], "version") && !strcmp(v[2], "--json")) {
-    printf("{\"cmn\":\"%s\",\"client_rev\":\"%.7s\"}\n", VERSION, COMMIT); return 0;
+    printf("{\"cmn\":\"%s\",\"client_rev\":\"%.7s\"}\n", VERSION, CLIENT_COMMIT); return 0;
   }
   if (c == 2 && !strcmp(v[1], "--leak")) { puts(LEAK); return 0; }
   return 1;
@@ -51,10 +54,13 @@ int main(int c, char **v) {
 '''
 
 
-def compile_fixture(directory, output, version, commit):
+def compile_fixture(directory, output, version, commit, client_commit=None):
     """A stripped executable that prints `<its name> <version> (<commit>)` for --version."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "v.h").write_text(f'#define VERSION "{version}"\n#define COMMIT "{commit}"\n')
+    if client_commit is not None:
+        with (directory / "v.h").open("a") as header:
+            header.write(f'#define CLIENT_COMMIT "{client_commit}"\n')
     (directory / "fixture.c").write_text(FIXTURE)
     compiler = ["cc", *LINUX_FIXTURE_FLAGS] if node.platform.system() == "Linux" else [
         "cc", f"-mmacosx-version-min={node.MACOS_MINIMUM}"]
@@ -200,8 +206,27 @@ class NodeArchiveChecks(unittest.TestCase):
         with patch.object(node.subprocess, "check_output",
                           wraps=node.subprocess.check_output) as spy:
             self.qualify()
-        ran = [call.args[0][1:] for call in spy.call_args_list if call.args[0][-1] == "--version"]
-        self.assertEqual(ran, [["--version"], ["--version"]])
+        ran = [(Path(call.args[0][0]).name, call.args[0][1:])
+               for call in spy.call_args_list]
+        self.assertEqual(ran, [("cmn", ["--version"]),
+                               ("cmn", ["version", "--json"]),
+                               ("cmn-http", ["--version"])])
+
+    def test_archive_refuses_client_commit_mismatch_with_correct_node_version(self):
+        binary = self.out / "target" / self.target / "release" / "cmn"
+        compile_fixture(self.root / "wrong-client", binary, VERSION, COMMIT,
+                        client_commit="3" * 40)
+        node.check_native(binary, self.target)
+        self.assertEqual(subprocess.check_output([str(binary), "--version"], text=True).strip(),
+                         f"cmn {VERSION} ({COMMIT})")
+        self.assertEqual(json.loads(subprocess.check_output(
+            [str(binary), "version", "--json"], text=True)),
+            {"cmn": VERSION, "client_rev": "3333333"})
+        # Repack the same built bytes with fresh checksums, so the real
+        # qualifier must reject client identity rather than archive integrity.
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "client version or commit mismatch"):
+            self.qualify()
 
     def test_valid_archive_for_another_host_is_read_not_run(self):
         self.use(OTHER)
@@ -381,6 +406,7 @@ case "$1" in
     esac
     commit=$(git -C "$crate" rev-parse HEAD 2>/dev/null || tr -d '[:space:]' < "$crate/SOURCE_COMMIT")
     printf '#define VERSION "%s"\n#define COMMIT "%s"\n' "$(cat VERSION)" "$commit" > "$CARGO_TARGET_DIR/fixture-$p/v.h"
+    [ -z "${FIXTURE_CLIENT_REV:-}" ] || printf '#define CLIENT_COMMIT "%s"\n' "$FIXTURE_CLIENT_REV" >> "$CARGO_TARGET_DIR/fixture-$p/v.h"
     # A build path the compiler failed to remap, when the test asks for one.
     [ -z "${FIXTURE_LEAK:-}" ] || printf '#define LEAK "%s"\n' "$FIXTURE_LEAK" >> "$CARGO_TARGET_DIR/fixture-$p/v.h"
     cp "$FIXTURE_C" "$CARGO_TARGET_DIR/fixture-$p/fixture.c"
@@ -485,6 +511,18 @@ class BuildNodeScript(unittest.TestCase):
                     info = json.load(bundle.extractfile(
                         f"commons-node-{VERSION}-{HOST}/BUILD-INFO.json"))
                 self.assertEqual(info["commit"], commit)
+
+    def test_build_refuses_a_client_commit_mismatch(self):
+        commit = self.source()
+        wrong = "0" * 40 if commit != "0" * 40 else "1" * 40
+        result = self.build(FIXTURE_CLIENT_REV=wrong)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("client version or commit mismatch", result.stderr)
+        binary = self.root / "dist/out/target" / HOST / "release/cmn"
+        node.check_native(binary, HOST)
+        self.assertEqual(subprocess.check_output([str(binary), "--version"], text=True).strip(),
+                         f"cmn {VERSION} ({commit})")
+        self.assertFalse(list((self.root / "dist/out").glob("*.tar.gz")))
 
     def test_refuses_a_binary_naming_out_by_either_path(self):
         # --out is reached through a symbolic link, as /tmp is on a Mac. Cargo
