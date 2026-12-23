@@ -3,7 +3,7 @@
 
     scripts/check-release-profile.py DIR
 
-DIR is the root of the workspace cargo will build from (build-cmns.sh passes
+DIR is the root of the workspace cargo will build from (build-node.sh passes
 its exported tree). Exits 0 when the profile is the one every release must
 use (owner ruling 2026-11-20), and 1 naming the first problem otherwise.
 
@@ -12,16 +12,16 @@ lto = true, codegen-units = 1 and strip = true, and that does not weaken
 anything else cargo would apply:
 
 - opt-level, if set, is 3;
-- debug-assertions and overflow-checks, if set, are false;
+- debug-assertions, overflow-checks and incremental, if set, are false;
 - there is no [profile.release.package.<name>] override, which would let any
   crate, or all of them with "*", be built differently.
 
-No Cargo config file that cargo would read from DIR may set anything under
+No Cargo config file that cargo would read from DIR may set build.incremental or anything under
 profile.release: .cargo/config.toml or .cargo/config in DIR and in each of
 its parents, and config.toml or config in the Cargo home ($CARGO_HOME, or
 ~/.cargo). Cargo merges those over Cargo.toml, so a profile there would
 change the build without changing the source. The environment
-(CARGO_PROFILE_RELEASE_*, RUSTFLAGS) is checked by build-cmns.sh itself.
+(CARGO_PROFILE_RELEASE_*, RUSTFLAGS) is checked by build-node.sh itself.
 
 TOML is parsed with tomllib (Python 3.11 or later), so dotted keys such as
 `profile.release.opt-level = 0` are seen as well as tables.
@@ -72,6 +72,8 @@ def problems(root):
     for key in ("debug-assertions", "overflow-checks"):
         if release.get(key, False) is not False:
             yield f"{where} sets {key} = {show(release[key])}; a release turns it off"
+    if release.get("incremental", False) is not False:
+        yield f"{where} enables incremental compilation; a release turns it off"
     for name in release.get("package", {}):
         yield f"{where} has a per-package override, [profile.release.package.{show(name)}]"
 
@@ -79,8 +81,13 @@ def problems(root):
     configs = [d / ".cargo" / n for d in (root, *root.parents) for n in ("config.toml", "config")]
     configs += [cargo_home / "config.toml", cargo_home / "config"]
     for path in configs:
-        if path.is_file() and "release" in load(path).get("profile", {}):
+        if not path.is_file():
+            continue
+        config = load(path)
+        if "release" in config.get("profile", {}):
             yield f"{path} sets profile.release; cargo would apply it over Cargo.toml"
+        if "incremental" in config.get("build", {}):
+            yield f"{path} sets build.incremental; a release forbids this override"
 
 
 def main():

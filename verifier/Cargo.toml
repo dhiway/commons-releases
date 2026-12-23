@@ -1,6 +1,6 @@
 [package]
 name = "commons-release-verify"
-description = "Offline verifier for Commons release manifests: signature, freshness, sequence, the set rule and asset hashes"
+description = "Offline verifier for Commons release manifests: signature, freshness, sequence and asset hashes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,8 +15,8 @@ path = "src/lib.rs"
 name = "commons-release-verify"
 path = "src/main.rs"
 
-# Every dependency is already in the commons-cli lockfile at this version, so a
-# consumer (cmns) adds no new crate by depending on this one.
+# Every dependency is already in the node lockfile at this version, so a
+# consumer (cmn) adds no new crate by depending on this one.
 [dependencies]
 base64 = "0.23.1"
 ed25519-dalek = { version = "3.0.0", default-features = false }

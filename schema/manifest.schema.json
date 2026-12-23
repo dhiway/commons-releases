@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dhiway/commons-releases/schema/manifest.schema.json",
-  "title": "Commons release channel manifest, schema 1",
-  "description": "docs/manifest.md is the written grammar. Rules this schema does not state are enforced by the verifier: cmns.version equals node.version in every set; set ids and asset file names are unique; an asset URL's file name is not . or ..; expires is later than published.",
+  "title": "Commons release channel manifest, schema 2",
+  "description": "docs/manifest.md is the written grammar. Rules this schema does not state are enforced by the verifier: set ids and asset file names are unique; an asset URL's file name is not . or ..; expires is later than published.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "channel", "published", "sequence", "expires", "sets"],
   "properties": {
-    "schema": { "const": 1 },
+    "schema": { "const": 2 },
     "channel": { "enum": ["dev", "beta", "stable"] },
     "published": { "type": "string", "format": "date-time" },
     "sequence": { "type": "integer", "minimum": 0 },
@@ -29,9 +29,8 @@
         "components": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cmns", "node"],
+          "required": ["node"],
           "properties": {
-            "cmns": { "$ref": "#/$defs/component" },
             "node": { "$ref": "#/$defs/component" },
             "app": { "$ref": "#/$defs/component" }
           }

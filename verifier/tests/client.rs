@@ -1,4 +1,4 @@
-//! The library as a client such as `cmns update check` uses it: a key file, a
+//! The library as a client such as `cmn update check` uses it: a key file, a
 //! manifest file and its signature on disk, a channel and the last sequence
 //! seen, and the set's fields read back after verification.
 
@@ -45,20 +45,23 @@ fn a_client_verifies_files_and_reads_the_set() {
     let sig = std::fs::read_to_string(dir.join("manifest.json.sig")).unwrap();
     let v = verify(&bytes, &sig, &opts).unwrap();
 
-    assert_eq!(v.assets_checked, 2);
+    assert_eq!(v.assets_checked, 1);
     let set = &v.manifest.sets[0];
     assert!(!set.format_change);
     assert_eq!(set.requires_data_dir, "same");
-    assert_eq!(set.components.cmns.version, set.components.node.version);
+    assert_eq!(set.components.node.version, "0.9.48");
     assert_eq!(
-        set.components.cmns.commit,
-        "1111111111111111111111111111111111111111"
+        set.components.node.commit,
+        "2222222222222222222222222222222222222222"
     );
-    let asset = &set.components.cmns.assets["aarch64-apple-darwin"];
-    assert_eq!(asset.file_name(), "cmns-0.9.48-aarch64-apple-darwin.tar.gz");
+    let asset = &set.components.node.assets["x86_64-unknown-linux-musl"];
+    assert_eq!(
+        asset.file_name(),
+        "cmn-0.9.48-x86_64-unknown-linux-musl.tar.gz"
+    );
     assert!(asset.url.starts_with("https://"));
-    assert_eq!(asset.sha256, sha256_hex(CMNS_ASSET));
-    assert_eq!(asset.size, CMNS_ASSET.len() as u64);
+    assert_eq!(asset.sha256, sha256_hex(NODE_ASSET));
+    assert_eq!(asset.size, NODE_ASSET.len() as u64);
 
     // A client that has seen sequence 8 is being served an older manifest; it
     // can match the failed check rather than parse a message.

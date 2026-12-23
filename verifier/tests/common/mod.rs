@@ -150,7 +150,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub const CMNS_ASSET: &[u8] = b"stand-in for cmns-0.9.48-aarch64-apple-darwin.tar.gz";
 pub const NODE_ASSET: &[u8] = b"stand-in for cmn-0.9.48-x86_64-unknown-linux-musl.tar.gz";
 
 fn asset(name: &str, bytes: &[u8]) -> Value {
@@ -164,7 +163,7 @@ fn asset(name: &str, bytes: &[u8]) -> Value {
 /// A valid `beta` manifest with one set; tests change one field of it.
 pub fn manifest() -> Value {
     json!({
-        "schema": 1,
+        "schema": 2,
         "channel": "beta",
         "published": "2026-11-26T12:00:00Z",
         "sequence": 7,
@@ -174,11 +173,6 @@ pub fn manifest() -> Value {
             "format_change": false,
             "requires_data_dir": "same",
             "components": {
-                "cmns": {
-                    "version": "0.9.48",
-                    "commit": "1111111111111111111111111111111111111111",
-                    "assets": {"aarch64-apple-darwin": asset("cmns-0.9.48-aarch64-apple-darwin.tar.gz", CMNS_ASSET)}
-                },
                 "node": {
                     "version": "0.9.48",
                     "commit": "2222222222222222222222222222222222222222",
@@ -213,14 +207,9 @@ pub fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A directory holding both assets of `manifest()`, correct.
+/// A directory holding the node asset of `manifest()`, correct.
 pub fn assets_dir(name: &str) -> PathBuf {
     let dir = scratch(name);
-    std::fs::write(
-        dir.join("cmns-0.9.48-aarch64-apple-darwin.tar.gz"),
-        CMNS_ASSET,
-    )
-    .unwrap();
     std::fs::write(
         dir.join("cmn-0.9.48-x86_64-unknown-linux-musl.tar.gz"),
         NODE_ASSET,

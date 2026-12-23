@@ -42,7 +42,7 @@ fn run_with_assets(manifest: &Value, dir: &Path) -> Result<Verified, Error> {
 #[test]
 fn a_good_manifest_verifies_with_its_assets() {
     let v = run_with_assets(&manifest(), &assets_dir("good")).unwrap();
-    assert_eq!((v.assets_checked, v.assets_listed), (2, 2));
+    assert_eq!((v.assets_checked, v.assets_listed), (1, 1));
     assert_eq!(v.signed_by, TestKey::file("ci").public().fingerprint());
     assert!(!v.signed_by_next);
 }
@@ -162,19 +162,52 @@ fn a_manifest_for_another_channel_fails() {
 }
 
 #[test]
-fn a_set_whose_cmns_and_node_versions_differ_fails() {
+fn a_legacy_standalone_component_is_rejected() {
+    for legacy_schema in [1, 2] {
+        let mut m = manifest();
+        m["schema"] = json!(legacy_schema);
+        m["sets"][0]["components"]["cmns"] = m["sets"][0]["components"]["node"].clone();
+        assert_eq!(failed_check(run(&m)), Check::Schema);
+        m["sets"][0]["components"]
+            .as_object_mut()
+            .unwrap()
+            .remove("node");
+        assert_eq!(failed_check(run(&m)), Check::Schema);
+    }
+}
+
+#[test]
+fn a_node_distribution_is_required() {
+    for components in [json!({}), json!({"node": null})] {
+        let mut m = manifest();
+        m["sets"][0]["components"] = components;
+        assert_eq!(failed_check(run(&m)), Check::Schema);
+    }
     let mut m = manifest();
-    m["sets"][0]["components"]["cmns"]["version"] = json!("2.1.0");
-    assert_eq!(failed_check(run(&m)), Check::SetVersion);
+    m["sets"][0]["components"]["node"]["assets"] = json!({});
+    assert_eq!(failed_check(run(&m)), Check::Schema);
+}
+
+#[test]
+fn node_versions_remain_validated_without_a_standalone_component() {
+    for version in ["", "1", "1.2", "01.2.3", "1.2.3-", "1.2.3 bad"] {
+        let mut m = manifest();
+        m["sets"][0]["components"]["node"]["version"] = json!(version);
+        assert_eq!(failed_check(run(&m)), Check::Schema, "{version:?}");
+    }
 }
 
 #[test]
 fn a_wrong_asset_hash_fails() {
     let dir = assets_dir("wrong-hash");
     // Same length, different content: only the hash can tell.
-    let mut evil = CMNS_ASSET.to_vec();
+    let mut evil = NODE_ASSET.to_vec();
     evil[0] ^= 0x20;
-    std::fs::write(dir.join("cmns-0.9.48-aarch64-apple-darwin.tar.gz"), evil).unwrap();
+    std::fs::write(
+        dir.join("cmn-0.9.48-x86_64-unknown-linux-musl.tar.gz"),
+        evil,
+    )
+    .unwrap();
     assert_eq!(
         failed_check(run_with_assets(&manifest(), &dir)),
         Check::AssetSha256
@@ -220,7 +253,7 @@ fn a_build_that_is_not_the_release_profile_fails() {
     assert_eq!(failed_check(run(&m)), Check::Schema);
 }
 
-/// Only the exact string `build-cmns.sh` writes is accepted: one that starts
+/// Only the exact string the release packager writes is accepted: one that starts
 /// with "release" but says, or hides, something else is not.
 #[test]
 fn a_build_profile_that_only_starts_with_release_fails() {
@@ -247,16 +280,17 @@ fn a_new_data_directory_without_a_format_change_fails() {
     assert_eq!(failed_check(run(&m)), Check::Schema);
 }
 
-/// Two assets stored under one file name, in different components.
+/// Two assets stored under one file name, in different platform entries.
 #[test]
 fn two_assets_with_one_file_name_fail() {
     let mut m = manifest();
-    let cmns_url = m["sets"][0]["components"]["cmns"]["assets"]["aarch64-apple-darwin"]["url"]
+    let mut duplicate =
+        m["sets"][0]["components"]["node"]["assets"]["x86_64-unknown-linux-musl"].clone();
+    duplicate["url"] = json!(duplicate["url"]
         .as_str()
         .unwrap()
-        .to_owned();
-    let other = cmns_url.replace("/v0.9.48/", "/v0.9.48-copy/");
-    m["sets"][0]["components"]["node"]["assets"]["x86_64-unknown-linux-musl"]["url"] = json!(other);
+        .replace("/v0.9.48/", "/v0.9.48-copy/"));
+    m["sets"][0]["components"]["node"]["assets"]["aarch64-apple-darwin"] = duplicate;
     assert_eq!(failed_check(run(&m)), Check::Schema);
 }
 
@@ -264,7 +298,7 @@ fn two_assets_with_one_file_name_fail() {
 fn an_asset_url_ending_in_a_dot_segment_fails() {
     for name in [".", ".."] {
         let mut m = manifest();
-        m["sets"][0]["components"]["cmns"]["assets"]["aarch64-apple-darwin"]["url"] =
+        m["sets"][0]["components"]["node"]["assets"]["x86_64-unknown-linux-musl"]["url"] =
             json!(format!("https://github.com/dhiway/commons-releases/{name}"));
         assert_eq!(failed_check(run(&m)), Check::Schema, "{name:?}");
     }
@@ -281,8 +315,8 @@ fn expires_not_after_published_fails() {
 }
 
 #[test]
-fn a_schema_number_other_than_1_fails() {
-    for schema in [0, 2] {
+fn a_schema_number_other_than_2_fails() {
+    for schema in [0, 1, 3] {
         let mut m = manifest();
         m["schema"] = json!(schema);
         assert_eq!(failed_check(run(&m)), Check::Schema, "schema {schema}");
@@ -294,13 +328,8 @@ fn two_sets_with_one_id_fail() {
     let mut m = manifest();
     let mut second = m["sets"][0].clone();
     // Its own asset file names, so only the set id repeats.
-    for (comp, platform) in [
-        ("cmns", "aarch64-apple-darwin"),
-        ("node", "x86_64-unknown-linux-musl"),
-    ] {
-        let url = &mut second["components"][comp]["assets"][platform]["url"];
-        *url = json!(url.as_str().unwrap().replace("0.9.48-", "0.9.48-b-"));
-    }
+    let url = &mut second["components"]["node"]["assets"]["x86_64-unknown-linux-musl"]["url"];
+    *url = json!(url.as_str().unwrap().replace("0.9.48-", "0.9.48-b-"));
     m["sets"].as_array_mut().unwrap().push(second);
     assert_eq!(failed_check(run(&m)), Check::Schema);
 }
@@ -322,7 +351,7 @@ fn a_commit_that_is_not_40_lowercase_hex_fails() {
 #[test]
 fn an_unknown_field_fails() {
     let mut m = manifest();
-    m["sets"][0]["components"]["cmns"]["min_node"] = json!("0.9.40");
+    m["sets"][0]["components"]["node"]["min_node"] = json!("0.9.40");
     assert_eq!(failed_check(run(&m)), Check::Schema);
 }
 
@@ -334,7 +363,7 @@ fn an_asset_url_that_is_not_https_fails() {
     assert_eq!(failed_check(run(&m)), Check::Schema);
 }
 
-/// The example manifests in `examples/` are valid schema-1 manifests that
+/// The example manifests in `examples/` are valid schema-2 manifests that
 /// verify once signed, at their own publication time.
 #[test]
 fn the_example_manifests_verify() {

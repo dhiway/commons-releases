@@ -46,20 +46,17 @@ fn a_verified_manifest_exits_0() {
         &["--last-sequence", "7", "--assets", assets.to_str().unwrap()],
     );
     assert_eq!(code, 0, "stderr: {err}");
-    assert!(out.contains("assets-checked 2 of 2"), "{out}");
+    assert!(out.contains("assets-checked 1 of 1"), "{out}");
 }
 
 #[test]
 fn a_failed_check_exits_20_and_names_the_check() {
     let mut m = manifest();
-    m["sets"][0]["components"]["node"]["version"] = json!("0.9.47");
-    let dir = signed("cli-set-version", &m);
+    m["sets"][0]["components"]["node"]["version"] = json!("invalid");
+    let dir = signed("cli-node-version", &m);
     let (code, _, err) = run(&dir, &[]);
     assert_eq!(code, 20);
-    assert!(
-        err.starts_with("verification failed: set-version: "),
-        "{err}"
-    );
+    assert!(err.starts_with("verification failed: schema: "), "{err}");
 
     let dir = signed("cli-sequence", &manifest());
     let (code, _, err) = run(&dir, &["--last-sequence", "8"]);
