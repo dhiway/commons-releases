@@ -15,17 +15,17 @@
           "commit": "4deea9c913ea0d0654fe951752fed02ffe3dcdd3",
           "assets": {
             "aarch64-apple-darwin": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.0.0/cmn-1.0.0-aarch64-apple-darwin.tar.gz",
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.0.0/commons-node-1.0.0-aarch64-apple-darwin.tar.gz",
               "sha256": "ffa61434649d6e682e3b1f0385fd6a141de952c69a67ab3ecded70706113d426",
               "size": 31800000
             },
             "x86_64-unknown-linux-musl": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.0.0/cmn-1.0.0-x86_64-unknown-linux-musl.tar.gz",
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.0.0/commons-node-1.0.0-x86_64-unknown-linux-musl.tar.gz",
               "sha256": "b4504ea4d4f490474d094f89a7741991b3f6c8505a17cdcd22d69c2821e81c7f",
               "size": 31801013
             },
             "aarch64-unknown-linux-musl": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.0.0/cmn-1.0.0-aarch64-unknown-linux-musl.tar.gz",
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.0.0/commons-node-1.0.0-aarch64-unknown-linux-musl.tar.gz",
               "sha256": "989f4bc28b650847148614bf2f78cce7fb4d12d531a142b0ca46b3b71ae2699e",
               "size": 31802026
             }
@@ -48,17 +48,17 @@
           "commit": "4f52605378fc82fc9d27682f8b9a6d1f25ccc293",
           "assets": {
             "aarch64-apple-darwin": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.1.0/cmn-1.1.0-aarch64-apple-darwin.tar.gz",
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.1.0/commons-node-1.1.0-aarch64-apple-darwin.tar.gz",
               "sha256": "61e2519652a13d601805263beb7775e6651f3b1afac9fb8225ac80d8ba2820e9",
               "size": 31800000
             },
             "x86_64-unknown-linux-musl": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.1.0/cmn-1.1.0-x86_64-unknown-linux-musl.tar.gz",
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.1.0/commons-node-1.1.0-x86_64-unknown-linux-musl.tar.gz",
               "sha256": "23a9f36bcbd5d230dff908cadfd6f3dbba7a57646dada08c703f6f88cd46badc",
               "size": 31801013
             },
             "aarch64-unknown-linux-musl": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.1.0/cmn-1.1.0-aarch64-unknown-linux-musl.tar.gz",
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v1.1.0/commons-node-1.1.0-aarch64-unknown-linux-musl.tar.gz",
               "sha256": "bb5d76fc5d0b1d88351813cbcda6f9ac1b5ef46fa4844c5cb9d2ce7ceb949e01",
               "size": 31802026
             }
