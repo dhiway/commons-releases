@@ -3,7 +3,7 @@
 
     scripts/check-release-profile.py DIR
 
-DIR is the root of the workspace cargo will build from (build-cmns.sh passes
+DIR is the root of the workspace cargo will build from (build-node.sh passes
 its exported tree). Exits 0 when the profile is the one every release must
 use (owner ruling 2026-11-20), and 1 naming the first problem otherwise.
 
@@ -21,7 +21,7 @@ profile.release: .cargo/config.toml or .cargo/config in DIR and in each of
 its parents, and config.toml or config in the Cargo home ($CARGO_HOME, or
 ~/.cargo). Cargo merges those over Cargo.toml, so a profile there would
 change the build without changing the source. The environment
-(CARGO_PROFILE_RELEASE_*, RUSTFLAGS) is checked by build-cmns.sh itself.
+(CARGO_PROFILE_RELEASE_*, RUSTFLAGS) is checked by build-node.sh itself.
 
 TOML is parsed with tomllib (Python 3.11 or later), so dotted keys such as
 `profile.release.opt-level = 0` are seen as well as tables.

@@ -9,7 +9,7 @@
   prevent it, and this entitlement does. Proved 2026-12-03 (T320.139) with
   `cmn-http dev check` on a capability release whose hooks run on a sample
   (docs/building.md, "Signing and notarising the macOS binaries").
-  notarize-macos.sh applies it to cmn-http only; cmn and cmns get none.
+  notarize-macos.sh applies it to cmn-http only; cmn gets none.
 -->
 <plist version="1.0">
 <dict>

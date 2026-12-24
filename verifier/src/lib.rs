@@ -7,14 +7,13 @@
 //! 1. [`Check::Signature`]: an Ed25519 signature by a trusted key, in the
 //!    `commons-release-manifest` namespace, over the file's bytes. Nothing is
 //!    parsed before this passes.
-//! 2. [`Check::Schema`]: the JSON is a schema-1 manifest (`docs/manifest.md`).
+//! 2. [`Check::Schema`]: the JSON is a schema-2 manifest (`docs/manifest.md`).
 //! 3. [`Check::Channel`]: the manifest names the channel the caller asked for.
 //! 4. [`Check::Published`]: `published` is no more than
 //!    [`PUBLISHED_ALLOWANCE`] (one hour) ahead of `now`.
 //! 5. [`Check::Expires`]: `expires` is in the future.
 //! 6. [`Check::Sequence`]: `sequence` is not lower than the last one seen.
-//! 7. [`Check::SetVersion`]: in every set, `cmns` and the node have one version.
-//! 8. [`Check::AssetSize`] and [`Check::AssetSha256`]: each listed asset found
+//! 7. [`Check::AssetSize`] and [`Check::AssetSha256`]: each listed asset found
 //!    in the assets directory has the size and SHA-256 the manifest gives;
 //!    [`Check::AssetsAbsent`] if a directory was given and holds none of them.
 //!
@@ -22,7 +21,7 @@
 //!
 //! # Using it from a client
 //!
-//! `cmns` pins this crate over `https://` at a full commit, so what follows is
+//! `cmn` pins this crate over `https://` at a full commit, so what follows is
 //! its interface; `tests/client.rs` exercises it the same way.
 //!
 //! - Keys: [`PublicKey::read_file`] reads a `keys/*.pub` file, and
@@ -35,7 +34,7 @@
 //!   means an asset could not be read.
 //! - The result: [`Verified::manifest`] is a [`Manifest`] whose
 //!   [`sets`](Manifest::sets) give each [`manifest::Set`]'s `format_change`,
-//!   `requires_data_dir` and `components` (`cmns`, `node`, optional `app`),
+//!   `requires_data_dir` and `components` (`node`, optional `app`),
 //!   each a [`manifest::Component`] with `version`, `commit` and `assets`
 //!   keyed by target triple, each a [`manifest::Asset`] with `url`, `sha256`
 //!   and `size`.
@@ -64,7 +63,6 @@ pub enum Check {
     Published,
     Expires,
     Sequence,
-    SetVersion,
     AssetsAbsent,
     AssetSize,
     AssetSha256,
@@ -79,7 +77,6 @@ impl Check {
             Check::Published => "published",
             Check::Expires => "expires",
             Check::Sequence => "sequence",
-            Check::SetVersion => "set-version",
             Check::AssetsAbsent => "assets-absent",
             Check::AssetSize => "asset-size",
             Check::AssetSha256 => "asset-sha256",
@@ -166,7 +163,6 @@ pub fn verify(bytes: &[u8], signature: &str, opts: &Options<'_>) -> Result<Verif
     check_published(&manifest, opts.now).map_err(fail(Check::Published))?;
     check_expires(&manifest, opts.now).map_err(fail(Check::Expires))?;
     check_sequence(&manifest, opts.last_sequence).map_err(fail(Check::Sequence))?;
-    manifest::check_set_versions(&manifest).map_err(fail(Check::SetVersion))?;
     let assets_checked = match opts.assets_dir {
         Some(dir) => check_assets(&manifest, dir)?,
         None => 0,

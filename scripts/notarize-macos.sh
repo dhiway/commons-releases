@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Signs and notarises the macOS binaries of a finished build, then repacks.
 #
-#   scripts/notarize-macos.sh --out DIR --component cmns|node \
+#   scripts/notarize-macos.sh --out DIR --component node \
 #     --identity IDENTITY --team-id TEAM --keychain-profile PROFILE
-#   scripts/notarize-macos.sh --out DIR --component cmns|node --dry-run
+#   scripts/notarize-macos.sh --out DIR --component node --dry-run
 #
-# --out               the --out folder of build-cmns.sh or build-node.sh for
+# --out               the --out folder of build-node.sh for
 #                     aarch64-apple-darwin, as the build left it: the archive,
 #                     SHA256SUMS, assets.json, src/ and target/
-# --component         cmns (the binary cmns) or node (cmn and cmn-http)
+# --component         node (cmn and cmn-http)
 # --identity          the Developer ID Application identity to sign with: its
 #                     name as `security find-identity -v -p codesigning` shows
 #                     it, or its SHA-1
@@ -26,7 +26,7 @@
 #
 # 1. refuses to run off a Mac, for any target but aarch64-apple-darwin, on a
 #    folder that already holds NOTARIZATION.json, and on one the artifact
-#    check (check-cmns-artifacts.py or check-node-artifacts.py) does not
+#    check (check-node-artifacts.py) does not
 #    qualify: that check refuses a missing or unexpected member or binary, an
 #    archive whose binaries are not the ones in target/, and in release mode a
 #    BUILD-INFO note;
@@ -83,9 +83,8 @@ done
 [ -n "$OUT" ] && [ -d "$OUT" ] || die "--out must name the build's output folder"
 OUT=$(cd "$OUT" && pwd -P)
 case "$COMPONENT" in
-  cmns) PREFIX=cmns- BINS=(cmns) ;;
   node) PREFIX=commons-node- BINS=(cmn cmn-http) ;;
-  *) die "--component must be cmns or node" ;;
+  *) die "--component must be node" ;;
 esac
 if [ "$DRY_RUN" = 1 ]; then
   [ -z "$IDENTITY" ] && [ -z "$TEAM_ID" ] || die "--dry-run signs ad hoc; leave out --identity and --team-id"

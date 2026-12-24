@@ -34,7 +34,6 @@ def load(name, file):
 
 
 node = load("node_artifacts", "check-node-artifacts.py")
-cmns = load("cmns_artifacts", "check-cmns-artifacts.py")
 fixtures = load("node_fixtures", "test_node_artifact_checks.py")
 TARGET = "aarch64-apple-darwin"
 COMMIT = "4" * 40
@@ -106,7 +105,6 @@ exec /usr/bin/codesign "$@"
 '''
 FAILING_XCRUN = "#!/bin/sh\necho \"stand-in xcrun: $*\" >> \"$FAKE_XCRUN_CALLS\"\nexit 99\n"
 
-CMNS_FIXTURE = '#include <stdio.h>\nint main(void) { puts("{\\"cmns\\":\\"' + VERSION + '\\"}"); return 0; }\n'
 
 
 def members_of(archive):
@@ -137,13 +135,7 @@ class Notarize(unittest.TestCase):
         cls.fixture = tempfile.TemporaryDirectory()
         root = Path(cls.fixture.name)
         cls.binary = root / "fixture"
-        if cls.component == "node":
-            fixtures.compile_fixture(root, cls.binary, VERSION, COMMIT)
-        else:
-            (root / "cmns.c").write_text(CMNS_FIXTURE)
-            subprocess.run(["cc", f"-mmacosx-version-min={cmns.MACOS_MINIMUM}", "-O1",
-                            str(root / "cmns.c"), "-o", str(cls.binary)], check=True)
-            subprocess.run(["strip", str(cls.binary)], check=True)
+        fixtures.compile_fixture(root, cls.binary, VERSION, COMMIT)
 
     @classmethod
     def tearDownClass(cls):
@@ -177,7 +169,7 @@ class Notarize(unittest.TestCase):
             old.unlink()
         self.name = f"{self.prefix}{VERSION}-{target}.tar.gz"
         info = dict(component=self.component, version=VERSION, commit=COMMIT, target=target,
-                    build_profile=cmns.PROFILE, rustc="rustc TEST fixture")
+                    build_profile=node.PROFILE, rustc="rustc TEST fixture")
         command = [sys.executable, str(SCRIPTS / "pack-release.py"), "pack", "--out",
                    str(self.out), "--stem", self.name[:-7], "--epoch", "1234"]
         command += [arg for key, value in info.items() for arg in ("--info", f"{key}={value}")]
@@ -196,10 +188,7 @@ class Notarize(unittest.TestCase):
         return subprocess.run([*command, *arguments], env=env, capture_output=True, text=True)
 
     def qualify(self, **options):
-        if self.component == "node":
-            node.qualify(self.out, VERSION, COMMIT, TARGET, **options)
-        else:
-            cmns.qualify(self.out, VERSION, COMMIT, TARGET, **options)
+        node.qualify(self.out, VERSION, COMMIT, TARGET, **options)
 
     def snapshot(self):
         names = [self.name, "SHA256SUMS", "assets.json"]
@@ -224,7 +213,7 @@ class Notarize(unittest.TestCase):
         # archive's members, order, modes, owners and date are unchanged.
         self.assertNotEqual(archive.read_bytes(), before_bytes)
         self.assertEqual(members_of(archive), before_members)
-        digest = cmns.digest(archive)
+        digest = node.digest(archive)
         self.assertEqual((self.out / "SHA256SUMS").read_text(), f"{digest}  {self.name}\n")
         self.assertEqual(json.loads((self.out / "assets.json").read_text())[TARGET]["sha256"], digest)
         self.assertEqual(build_info(archive), dict(before_info, note=(
@@ -233,7 +222,7 @@ class Notarize(unittest.TestCase):
             text, entitlements = codesign(self.release / b)
             self.assertRegex(text, r"flags=0x[0-9a-f]+\(adhoc,runtime\)")
             self.assertIn(f"Identifier=network.commons.{b}\n", text)
-            self.assertEqual(entitlements, cmns.expected_entitlements(b))
+            self.assertEqual(entitlements, node.expected_entitlements(b))
         record = json.loads((self.out / "NOTARIZATION.json").read_text())
         self.assertEqual((record["notarized"], record["mode"], record["status"], record["sha256"]),
                          (False, "dry-run", "Accepted", digest))
@@ -243,7 +232,7 @@ class Notarize(unittest.TestCase):
         # Repacking unchanged binaries gives the same bytes back.
         subprocess.run([sys.executable, str(SCRIPTS / "pack-release.py"), "repack", "--archive",
                         str(archive), "--from", str(self.release)], check=True)
-        self.assertEqual(cmns.digest(archive), digest)
+        self.assertEqual(node.digest(archive), digest)
         # The checks qualify it only as what it is: a dry run.
         output = io.StringIO()
         with patch("sys.stdout", output):
@@ -308,8 +297,8 @@ class Notarize(unittest.TestCase):
         record = json.loads(path.read_text())
         text, _ = codesign(target)
         cdhash = next(line[7:] for line in text.splitlines() if line.startswith("CDHash="))
-        record["sha256"] = cmns.digest(self.out / self.name)
-        record["binaries"][binary] = {"cdhash": cdhash, "sha256": cmns.digest(target)}
+        record["sha256"] = node.digest(self.out / self.name)
+        record["binaries"][binary] = {"cdhash": cdhash, "sha256": node.digest(target)}
         path.write_text(json.dumps(record))
 
     def test_the_check_requires_the_hardened_runtime(self):
@@ -326,9 +315,9 @@ class Notarize(unittest.TestCase):
         plist = self.root / "entitlements.plist"
         cases = {
             # A binary that gets none is given cmn-http's.
-            self.bins[0]: {**cmns.expected_entitlements("cmn-http")},
+            self.bins[0]: {**node.expected_entitlements("cmn-http")},
             # The last binary gets one key more than its own.
-            self.bins[-1]: {**cmns.expected_entitlements(self.bins[-1]),
+            self.bins[-1]: {**node.expected_entitlements(self.bins[-1]),
                             "com.apple.security.cs.disable-library-validation": True},
         }
         for b, entitlements in cases.items():
@@ -336,7 +325,7 @@ class Notarize(unittest.TestCase):
                 self.setUp()
                 result = self.notarize()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertNotEqual(entitlements, cmns.expected_entitlements(b))
+                self.assertNotEqual(entitlements, node.expected_entitlements(b))
                 with plist.open("wb") as stream:
                     plistlib.dump(entitlements, stream)
                 self.resign(b, "--options", "runtime", "--entitlements", str(plist))
@@ -383,11 +372,11 @@ class Notarize(unittest.TestCase):
         b = self.bins[-1]
         args = ["--force", "--options", "runtime", "--timestamp=none", "--identifier", b, "--sign",
                 "-"]
-        if cmns.expected_entitlements(b):
+        if node.expected_entitlements(b):
             args += ["--entitlements", str(SCRIPTS / "entitlements" / f"{b}.plist")]
         subprocess.run(["codesign", *args, str(self.release / b)], check=True, capture_output=True)
         with self.assertRaisesRegex(ValueError, f"{b} is signed as {b}, expected network.commons"):
-            cmns.check_signature(self.release / b, b, record, None)
+            node.check_signature(self.release / b, b, record, None)
 
     def test_a_failed_repack_leaves_target_unsigned_and_a_rerun_works(self):
         before = self.snapshot()
@@ -450,7 +439,7 @@ class Notarize(unittest.TestCase):
 
     def test_refusals_of_the_build_output(self):
         def other_component():
-            self.component = "cmns" if type(self).component == "node" else "node"
+            self.component = "unknown"
 
         def a_notarised_folder():
             (self.out / "NOTARIZATION.json").write_text("{}")
@@ -464,7 +453,7 @@ class Notarize(unittest.TestCase):
             "a missing binary": (a_missing_binary, "does not qualify"),
             "a non-macOS target": (lambda: self.pack("x86_64-unknown-linux-musl"),
                                    "is not a macOS target"),
-            "another component": (other_component, "could not read the archive"),
+            "another component": (other_component, "--component must be node"),
             "a folder signed before": (a_notarised_folder, "already holds NOTARIZATION.json"),
         }
         for case, (mutate, message) in cases.items():
@@ -516,15 +505,6 @@ class RepackRefusals(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     self.assertIn("holds an entry that is not a regular file", result.stderr)
                     self.assertEqual(archive.read_bytes(), before)
-
-
-class NotarizeCmns(Notarize):
-    component, prefix, bins = "cmns", "cmns-", ["cmns"]
-
-    def setUp(self):
-        super().setUp()
-        (self.out / "src/sidecar/Cargo.toml").unlink()
-        (self.out / "src/sidecar").rmdir()
 
 
 if __name__ == "__main__":

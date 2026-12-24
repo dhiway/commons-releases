@@ -110,11 +110,11 @@ class ManifestDryRun(unittest.TestCase):
     def test_partial_download_succeeds(self):
         self.signed()
         assets = list((self.repo / "assets").iterdir())
-        self.assertEqual(len(assets), 6)
+        self.assertGreater(len(assets), 1)
         assets[0].unlink()
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("assets-checked 5 of 6", result.stdout)
+        self.assertIn(f"assets-checked {len(assets) - 1} of {len(assets)}", result.stdout)
 
     def test_all_assets_absent_refused(self):
         self.signed()
@@ -130,12 +130,12 @@ class ManifestDryRun(unittest.TestCase):
         self.assertEqual(result.returncode, 20, result.stdout + result.stderr)
         self.assertIn("sequence", result.stderr)
 
-    def test_version_pair_mismatch_refused(self):
-        self.manifest["sets"][0]["components"]["cmns"]["version"] = "0.0.0"
+    def test_retired_component_refused(self):
+        self.manifest["sets"][0]["components"]["cmns"] = self.manifest["sets"][0]["components"]["node"]
         self.save()
         result = self.sign()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("set-version", result.stderr)
+        self.assertIn("schema", result.stderr)
         self.assertFalse((self.repo / "beta/manifest.json.sig").exists())
 
 

@@ -1,4 +1,4 @@
-# The channel manifest, schema 1
+# The channel manifest, schema 2
 
 One JSON file per channel, `<channel>/manifest.json`, with a detached
 signature next to it. `schema/manifest.schema.json` says the same as a JSON
@@ -21,7 +21,7 @@ number and a client that reads it.
 
 ```text
 manifest      = {
-  "schema":    1,                        always 1
+  "schema":    2,                        always 2
   "channel":   "dev" | "beta" | "stable",
   "published": TIMESTAMP,                when it was signed; at most an hour ahead of the client's clock
   "sequence":  INTEGER >= 0,             one higher than the channel's previous manifest
@@ -33,8 +33,7 @@ set           = {
   "format_change":     BOOLEAN,          true when the node's on-disk format changes
   "requires_data_dir": "new" | "same",   "new" exactly when format_change is true
   "components": {
-    "cmns": component,                   required
-    "node": component,                   required; same version as cmns
+    "node": component,                   required, includes cmn and cmn-http
     "app":  component                    optional
   },
   "notes_url":     HTTPS_URL,            the release notes
@@ -63,15 +62,14 @@ TIMESTAMP     = RFC 3339, e.g. 2026-12-01T10:00:00Z
 
 ## Invariants the verifier enforces
 
-- **One number per set** (owner ruling, 2026-11-26): `components.cmns.version`
-  equals `components.node.version` in every set. Reported as the
-  `set-version` check.
+- The Node component supplies the shared CLI and daemon version. The only
+  other allowed component is the optional App. Legacy manifests are rejected.
 - A format change requires a new data directory, and only a format change
   does.
 - Every asset's file name (the URL's last path segment) is unique in the
   manifest, because a client stores and checks assets by that name.
 - Every set is a release-profile build: `build_profile` is exactly the
-  string above, which `scripts/build-cmns.sh` writes only after checking the
+  string above, which `scripts/build-node.sh` writes only after checking the
   whole profile ([building.md](building.md#what-it-refuses)). A string that
   merely starts with `release` is refused.
 - `published` may be up to one hour ahead of the client's clock
@@ -93,17 +91,8 @@ before it expires even when nothing new is released. Suggested lifetimes:
 
 ## Examples
 
-`examples/dev/manifest.json` (one set, `cmns` and the node only, with a
+`examples/dev/manifest.json` (one Node-only set, with a
 prerelease version), `examples/beta/manifest.json` (one set, with the App)
 and `examples/stable/manifest.json` (two sets, the second a format change). Their
 hashes, sizes and commits are made up. The tests sign each with a throwaway
 key and verify it.
-
-## Fields dropped from the research proposal
-
-The research note's proposal (an internal design note of the project, not
-published) gave `cmns`
-`min_node` and `max_node`. With `cmns` carrying the node's version, the set
-already names the node a `cmns` goes with, so schema 1 leaves them out. Its
-example also gave `cmns` version 2.1.0 beside node 0.9.40, which the owner's
-ruling now forbids.

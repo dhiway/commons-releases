@@ -4,7 +4,7 @@
 #   scripts/check-stripped.sh BINARY
 #
 # Cargo's strip = true can fail with only a warning and leave the binary as it
-# was (docs/building.md), so build-cmns.sh checks the artifact, not cargo's
+# was (docs/building.md), so build-node.sh checks the artifact, not cargo's
 # output. "Stripped" means, by format:
 #
 # - Mach-O (macOS), with otool and nm: no __DWARF segment and no __debug_*

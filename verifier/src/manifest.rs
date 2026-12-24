@@ -1,4 +1,4 @@
-//! The channel manifest, schema 1. `docs/manifest.md` is the written grammar;
+//! The channel manifest, schema 2. `docs/manifest.md` is the written grammar;
 //! `schema/manifest.schema.json` says the same as a JSON Schema. Unknown
 //! fields are refused: a new field means a new `schema` number.
 
@@ -9,10 +9,10 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 /// The only schema number this verifier accepts.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 /// The channels a manifest may name.
 pub const CHANNELS: [&str; 3] = ["dev", "beta", "stable"];
-/// The only `build_profile` a set may carry. `scripts/build-cmns.sh` writes
+/// The only `build_profile` a set may carry. The release packager writes
 /// it only after checking the whole release profile: these three settings,
 /// opt-level 3, debug assertions and overflow checks off, no per-package
 /// override and no profile from a Cargo config file.
@@ -43,7 +43,6 @@ pub struct Set {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Components {
-    pub cmns: Component,
     pub node: Component,
     #[serde(default)]
     pub app: Option<Component>,
@@ -87,18 +86,14 @@ impl Manifest {
     pub fn assets(&self) -> impl Iterator<Item = (&str, &'static str, &str, &Asset)> {
         self.sets.iter().flat_map(|set| {
             let c = &set.components;
-            [
-                ("cmns", Some(&c.cmns)),
-                ("node", Some(&c.node)),
-                ("app", c.app.as_ref()),
-            ]
-            .into_iter()
-            .filter_map(|(name, comp)| comp.map(|comp| (name, comp)))
-            .flat_map(move |(name, comp)| {
-                comp.assets
-                    .iter()
-                    .map(move |(platform, asset)| (set.id.as_str(), name, platform.as_str(), asset))
-            })
+            [("node", Some(&c.node)), ("app", c.app.as_ref())]
+                .into_iter()
+                .filter_map(|(name, comp)| comp.map(|comp| (name, comp)))
+                .flat_map(move |(name, comp)| {
+                    comp.assets.iter().map(move |(platform, asset)| {
+                        (set.id.as_str(), name, platform.as_str(), asset)
+                    })
+                })
         })
     }
 }
@@ -109,8 +104,8 @@ pub fn timestamp(field: &str, value: &str) -> Result<OffsetDateTime, String> {
         .map_err(|e| format!("{field} {value:?} is not an RFC 3339 timestamp: {e}"))
 }
 
-/// The rules a manifest must meet beyond its JSON shape. The set-version rule
-/// (`cmns.version == node.version`) is its own check, `check_set_versions`.
+/// The rules a manifest must meet beyond its JSON shape. Each set has one
+/// required node distribution, whose version is the set's release version.
 pub fn check_schema(m: &Manifest) -> Result<(), String> {
     if m.schema != SCHEMA {
         return Err(format!(
@@ -154,11 +149,7 @@ pub fn check_schema(m: &Manifest) -> Result<(), String> {
             ));
         }
         let c = &set.components;
-        for (name, comp) in [
-            ("cmns", Some(&c.cmns)),
-            ("node", Some(&c.node)),
-            ("app", c.app.as_ref()),
-        ] {
+        for (name, comp) in [("node", Some(&c.node)), ("app", c.app.as_ref())] {
             let Some(comp) = comp else { continue };
             let at = format!("{at} component {name}");
             if !is_version(&comp.version) {
@@ -206,21 +197,6 @@ pub fn check_schema(m: &Manifest) -> Result<(), String> {
         if !names.insert(name) {
             return Err(format!(
                 "asset file name {name:?} appears twice; each asset needs its own name"
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Owner ruling 3 (2026-11-26): one number identifies a set, so `cmns` and the
-/// node of a set carry the same version.
-pub fn check_set_versions(m: &Manifest) -> Result<(), String> {
-    for set in &m.sets {
-        let (cmns, node) = (&set.components.cmns.version, &set.components.node.version);
-        if cmns != node {
-            return Err(format!(
-                "set {:?}: cmns is {cmns} but node is {node}; a set carries one version number",
-                set.id
             ));
         }
     }

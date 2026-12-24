@@ -3,12 +3,9 @@
 #
 #   scripts/build-node.sh --src DIR --commit REV --out DIR [--target TRIPLE]... [--offline] [--note TEXT]
 #
-# The arguments are build-cmns.sh's: --src a clone of commons-node (nothing in
-# it is written to), --commit the commit whose `git archive` tree is built,
-# --out a new or empty directory, --target a release target native to this
-# host's OS (default: the host's own), --offline for a host without network,
-# --note a line recorded as "note" in BUILD-INFO.json for a build that is not
-# a release.
+# --src is a Git checkout of commons-node. The build only reads its committed
+# tree. --out must be new or empty. --offline uses the local Cargo cache.
+# --note marks a test build. Release qualification rejects notes by default.
 #
 # For each target it builds, from the one exported tree:
 #
@@ -22,7 +19,7 @@
 #   build them;
 #
 # and packs `commons-node-<version>-<target>.tar.gz`, the archive contract of
-# commons-context's 2026-12-03 cmns node-install design note:
+# commons-context's 2026-12-03 cmn node-install design note:
 #
 #   commons-node-<version>-<target>/BUILD-INFO.json
 #   commons-node-<version>-<target>/cmn
@@ -34,25 +31,7 @@
 # directory or link entry. The worker is built on every target, because the
 # sidecar's default feature names it, but it is a real worker only on
 # x86-64 Linux (elsewhere its main exits 1), so only that archive carries it,
-# as package-sidecar.sh decides. BUILD-INFO.json has the keys of the cmns
-# archive with component "node": version, commit (the one commit both
-# binaries come from), target, build_profile, rustc, and note when given.
-# It writes SHA256SUMS and assets.json as build-cmns.sh does.
-#
-# Every check of build-cmns.sh applies, to both workspaces and every binary
-# (its header has the reasons): the environment guard; the release-profile
-# check of both the root and sidecar/ Cargo.toml (scripts/check-release-profile.py);
-# path remapping (the tree becomes /build/commons-node) for rustc and, through
-# -fmacro-prefix-map in CFLAGS_<target> and CXXFLAGS_<target>, for the C and
-# C++ compilers that build scripts run (the sidecar compiles DuckDB, which is
-# C++), and the refusal of a binary that names --out or $HOME; the strip
-# warning and the stripped-binary check (scripts/check-stripped.sh);
-# DYLD_FALLBACK_LIBRARY_PATH on a Mac; MACOSX_DEPLOYMENT_TARGET on a Mac,
-# set to MACOS_MINIMUM (26.0, owner ruling 2026-12-18, as for cmns; the
-# check refuses any other) for rustc and for
-# DuckDB's C++ alike, so the Mac building a release must itself run macOS 26
-# or later (build scripts and the --version check run binaries built for it);
-# and deterministic archive metadata.
+# as package-sidecar.sh decides. All binaries are checked for stripping.
 #
 # On Linux the musl target also needs a C++ compiler and C++ standard library
 # built for musl: CXX_<target> (the underscored form; the script reads no
@@ -71,12 +50,6 @@
 # the host's own target it runs `cmn --version` and `cmn-http --version` and
 # requires `cmn <version> (<commit>)` and `cmn-http <version> (<commit>)`.
 #
-# For x86_64-unknown-linux-musl with that toolchain the node was built once,
-# at commons-releases 06ff8a0, with static-pie binaries. Not proved: DuckDB
-# running inside that cmn-http, and a Linux build at ea5e7b7 or later
-# (docs/building.md, "What is known about each target"). That cmn-http has
-# musl's 128 KiB default thread stack, which check-node-artifacts.py refuses:
-# a musl cmn-http must link with -z stack-size=8388608 (commons-node T320.248).
 set -euo pipefail
 
 RELEASE_NAME=build-node
@@ -90,7 +63,7 @@ release_targets
 release_env_guard
 release_export . sidecar
 
-for f in crates/cli/SOURCE_COMMIT sidecar/cmn-http/SOURCE_COMMIT; do
+for f in crates/cli/SOURCE_COMMIT crates/cmns/SOURCE_COMMIT sidecar/cmn-http/SOURCE_COMMIT; do
   [ "$(tr -d '[:space:]' < "$OUT/src/$f" 2>/dev/null)" = "$SHA" ] \
     || die "$f in the exported tree does not name $SHA; the binaries could not report their commit"
 done
@@ -118,6 +91,12 @@ for t in "${TARGETS[@]}"; do
   if [ "$t" = "$DEFAULT" ]; then
     # Each binary must report the version the archive is named for and the
     # commit it was built from.
+    "$REL/cmn" version --json | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+if (v["cmn"], v["client_rev"]) != (sys.argv[1], sys.argv[2][:7]):
+    sys.exit("client version or commit mismatch")
+' "$VERSION" "$SHA"
     for b in cmn cmn-http; do
       got=$("$REL/$b" --version)
       [ "$got" = "$b $VERSION ($SHA)" ] || die "$b --version printed '$got', expected '$b $VERSION ($SHA)'"

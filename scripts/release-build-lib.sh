@@ -1,8 +1,5 @@
 # shellcheck shell=bash
-# The steps build-cmns.sh and build-node.sh share. Sourced, never run; the
-# caller sets RELEASE_NAME (its name in messages) and SCRIPTS (this directory)
-# first, and runs under `set -euo pipefail`. Each step is explained in
-# build-cmns.sh's header and in docs/building.md.
+# Helper functions for build-node.sh.
 
 die() { echo "$RELEASE_NAME: $*" >&2; exit 1; }
 
@@ -11,13 +8,11 @@ die() { echo "$RELEASE_NAME: $*" >&2; exit 1; }
 # true.
 PROFILE_LINE="release: lto=true, codegen-units=1, strip=true"
 
-# The oldest macOS a release binary runs on, for the node and cmns alike
-# (owner, 2026-12-18: "macOS 26.0 for the node", then "cmns can also move to
-# 26.0"). release_env exports it as
+# The oldest supported macOS version. release_env exports it as
 # MACOSX_DEPLOYMENT_TARGET, which rustc and the cc crate both read, so the
 # Rust code and the C and C++ that build scripts compile (DuckDB) are built
 # for one minimum; without it rustc uses its own default (11.0) and cc the
-# SDK's version. check-cmns-artifacts.py (MACOS_MINIMUM) refuses a binary
+# SDK's version. check-node-artifacts.py (MACOS_MINIMUM) refuses a binary
 # whose LC_BUILD_VERSION minos is anything else.
 MACOS_MINIMUM="26.0"
 
@@ -118,7 +113,7 @@ release_export() {
 # crate splits CFLAGS on whitespace, so a path to remap may not contain any,
 # nor an '='.
 # On a Mac, also sets DYLD_FALLBACK_LIBRARY_PATH for rust-objcopy's
-# libLLVM.dylib (build-cmns.sh's header), and MACOSX_DEPLOYMENT_TARGET to
+# libLLVM.dylib (build-node.sh's header), and MACOSX_DEPLOYMENT_TARGET to
 # MACOS_MINIMUM whatever the caller set.
 release_env() {
   export CARGO_TARGET_DIR="$OUT/target"

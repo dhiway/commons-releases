@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs release archives and lists them, for build-cmns.sh and build-node.sh,
+"""Packs release archives and lists them, for build-node.sh,
 and repacks them after signing, for notarize-macos.sh.
 
     pack-release.py pack --out DIR --stem STEM --epoch SECONDS \

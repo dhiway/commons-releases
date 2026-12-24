@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("artifacts", SCRIPTS / "check-cmns-artifacts.py")
+spec = importlib.util.spec_from_file_location("artifacts", SCRIPTS / "check-node-artifacts.py")
 artifacts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(artifacts)
 PROFILE = "[profile.release]\nlto = true\ncodegen-units = 1\nstrip = true\n"
@@ -32,11 +32,14 @@ class ArtifactChecks(unittest.TestCase):
         cls.fixture = tempfile.TemporaryDirectory()
         root = Path(cls.fixture.name)
         source = root / "fixture.c"
-        source.write_text('#include <stdio.h>\nstatic int emit_version(void) { puts("{\\"cmns\\":\\"'
-                          + VERSION + '\\"}"); return 0; }\n'
-                          'int main(void) { return emit_version(); }\n')
+        (root / "v.h").write_text(f'#define VERSION "{VERSION}"\n#define COMMIT "{COMMIT}"\n')
+        fixture_spec = importlib.util.spec_from_file_location("node_fixtures", SCRIPTS / "test_node_artifact_checks.py")
+        fixtures = importlib.util.module_from_spec(fixture_spec)
+        fixture_spec.loader.exec_module(fixtures)
+        source.write_text(fixtures.FIXTURE.replace("int main(int c, char **v) {",
+            "static int fixture_count(int n) { return n; }\nint main(int c, char **v) { c = fixture_count(c);"))
         cls.unstripped = root / "debug"
-        cls.compiler = ["cc", "-static"] if artifacts.platform.system() == "Linux" else ["cc"]
+        cls.compiler = ["cc", "-static", f"-Wl,-z,stack-size={artifacts.MUSL_THREAD_STACK}"] if artifacts.platform.system() == "Linux" else ["cc"]
         minimum = [] if artifacts.platform.system() == "Linux" else [
             f"-mmacosx-version-min={artifacts.MACOS_MINIMUM}"]
         subprocess.run([*cls.compiler, *minimum, "-g", "-O0", str(source), "-o",
@@ -63,12 +66,16 @@ class ArtifactChecks(unittest.TestCase):
         (self.out / "src").mkdir(parents=True)
         (self.out / "src/Cargo.toml").write_text(PROFILE)
         self.target = artifacts.TARGETS[(artifacts.platform.system(), artifacts.platform.machine())]
-        self.name = f"cmns-{VERSION}-{self.target}.tar.gz"
-        self.info = dict(component="cmns", version=VERSION, commit=COMMIT, target=self.target,
+        self.name = f"commons-node-{VERSION}-{self.target}.tar.gz"
+        self.info = dict(component="node", version=VERSION, commit=COMMIT, target=self.target,
                          build_profile=artifacts.PROFILE, rustc="rustc TEST fixture")
-        self.binary = self.out / "target" / self.target / "release/cmns"
+        self.binary = self.out / "target" / self.target / "release/cmn"
         self.binary.parent.mkdir(parents=True)
         shutil.copyfile(self.stripped, self.binary)
+        (self.out / "src/sidecar").mkdir()
+        (self.out / "src/sidecar/Cargo.toml").write_text(PROFILE)
+        for name in artifacts.binaries(self.target):
+            shutil.copyfile(self.stripped, self.binary.parent / Path(name).name)
         self.pack()
 
     def pack(self, binary=None, extra=False, linked=False, timestamp=1234):
@@ -77,11 +84,11 @@ class ArtifactChecks(unittest.TestCase):
         with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as bundle:
             for filename, data, mode in (
                 ("BUILD-INFO.json", json.dumps(self.info).encode(), 0o644),
-                ("cmns", (binary or self.binary).read_bytes(), 0o755),
+                *((name, (binary or self.binary).read_bytes(), 0o755) for name in artifacts.binaries(self.target)),
             ):
                 member = tarfile.TarInfo(f"{stem}/{filename}")
                 member.size, member.mode, member.mtime = len(data), mode, timestamp
-                if linked and filename == "cmns":
+                if linked and filename == "cmn":
                     member.type, member.linkname, member.size = tarfile.SYMTYPE, "/tmp/other", 0
                 bundle.addfile(member, io.BytesIO(data))
             if extra:
@@ -186,7 +193,7 @@ class ArtifactChecks(unittest.TestCase):
                 struct.pack_into(encoding, header, offset, *cpu)
                 self.binary.write_bytes(header)
                 with self.assertRaisesRegex(ValueError, message):
-                    artifacts.check_binary(self.binary, target, VERSION)
+                    artifacts.check_native(self.binary, target)
 
     def test_macos_minimum_must_be_the_release_minimum(self):
         def header(commands):
@@ -225,7 +232,7 @@ class ArtifactChecks(unittest.TestCase):
                         str(self.binary)], check=True)
         subprocess.run(["strip", str(self.binary)], check=True)
         self.pack()
-        with self.assertRaisesRegex(ValueError, "cmns has macOS minimum \\(minos\\) 11.0"):
+        with self.assertRaisesRegex(ValueError, "cmn has macOS minimum \\(minos\\) 11.0"):
             self.qualify()
 
     def test_dynamic_elf_refused(self):
@@ -237,7 +244,7 @@ class ArtifactChecks(unittest.TestCase):
             with self.subTest(marker=marker):
                 with patch.object(artifacts.subprocess, "check_output", side_effect=outputs):
                     with self.assertRaisesRegex(ValueError, "dynamic dependency.*" + marker):
-                        artifacts.check_binary(self.binary, "x86_64-unknown-linux-musl", VERSION)
+                        artifacts.check_native(self.binary, "x86_64-unknown-linux-musl")
 
     @unittest.skipUnless(artifacts.platform.system() == "Linux", "native Linux ELF fixture")
     def test_native_dynamic_elf_refused(self):
@@ -245,21 +252,16 @@ class ArtifactChecks(unittest.TestCase):
         source.write_text('#include <stdio.h>\nint main(void) { puts("TEST"); return 0; }\n')
         subprocess.run(["cc", str(source), "-o", str(self.binary)], check=True)
         with self.assertRaisesRegex(ValueError, "dynamic dependency: INTERP"):
-            artifacts.check_binary(self.binary, "x86_64-unknown-linux-musl", VERSION)
+            artifacts.check_native(self.binary, "x86_64-unknown-linux-musl")
 
     def test_candidate_refuses_note_and_unknown_keys(self):
         for key in ("note", "unknown"):
             with self.subTest(key=key):
                 self.info[key] = "TEST proof only"
                 self.pack()
-                with self.assertRaisesRegex(ValueError, "exactly the six required keys; no note"):
+                with self.assertRaisesRegex(ValueError, "BUILD-INFO.*exactly.*no note"):
                     self.qualify()
                 del self.info[key]
-
-    def test_binary_version_mismatch(self):
-        self.binary.chmod(0o755)
-        with self.assertRaisesRegex(ValueError, "binary version"):
-            artifacts.check_binary(self.binary, self.target, "wrong")
 
     def test_variable_gzip_timestamp(self):
         archive = self.out / self.name
@@ -279,7 +281,7 @@ class ArtifactChecks(unittest.TestCase):
                                 "has a per-package override")):
             with self.subTest(extra=extra):
                 (self.out / "src/Cargo.toml").write_text(PROFILE + extra)
-                result = subprocess.run([sys.executable, str(SCRIPTS / "check-cmns-artifacts.py"),
+                result = subprocess.run([sys.executable, str(SCRIPTS / "check-node-artifacts.py"),
                                          "--out", str(self.out), "--version", VERSION,
                                          "--commit", COMMIT, "--target", self.target],
                                         capture_output=True, text=True)
@@ -326,7 +328,7 @@ class ArtifactChecks(unittest.TestCase):
                                               "CC_SHELL_ESCAPED_FLAGS", *flags)
                                and not key.startswith("CARGO_PROFILE_RELEASE_")}
                 environment[variable] = "-O0" if variable in flags else "1"
-                result = subprocess.run(["bash", str(SCRIPTS / "build-cmns.sh"), "--src",
+                result = subprocess.run(["bash", str(SCRIPTS / "build-node.sh"), "--src",
                                          str(self.out / "src"), "--commit", "HEAD", "--out",
                                          str(self.root / "unused")], env=environment,
                                         capture_output=True, text=True)
