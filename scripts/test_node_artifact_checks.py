@@ -208,9 +208,16 @@ class NodeArchiveChecks(unittest.TestCase):
             self.qualify()
         ran = [(Path(call.args[0][0]).name, call.args[0][1:])
                for call in spy.call_args_list]
-        self.assertEqual(ran, [("cmn", ["--version"]),
-                               ("cmn", ["version", "--json"]),
-                               ("cmn-http", ["--version"])])
+        versions = [(name, args) for name, args in ran if name != "readelf"]
+        self.assertEqual(versions, [("cmn", ["--version"]),
+                                   ("cmn", ["version", "--json"]),
+                                   ("cmn-http", ["--version"])])
+        linkage = [(args[0], Path(args[1]).name) for name, args in ran if name == "readelf"]
+        expected_linkage = [] if self.target == "aarch64-apple-darwin" else [
+            (flag, binary.replace("/", "_"))
+            for binary in node.binaries(self.target) for flag in ("-lW", "-dW")
+        ]
+        self.assertEqual(linkage, expected_linkage)
 
     def test_archive_refuses_client_commit_mismatch_with_correct_node_version(self):
         binary = self.out / "target" / self.target / "release" / "cmn"
