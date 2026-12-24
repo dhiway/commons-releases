@@ -2,9 +2,11 @@
 """Qualify build-node.sh output, without building or signing.
 
     scripts/check-node-artifacts.py --out DIR --version V --commit SHA --target T [--allow-note]
-        [--team-id TEAM]
+        [--team-id TEAM] [--builder-manifest FILE]
 
 DIR is build-node.sh's --out, with its exported src/ and target/ still in it.
+For Linux, a trusted builder manifest obtained independently of the archive
+can supply build output hashes when target/ stayed on the builder.
 It checks:
 
 - the release profile of src/ and src/sidecar/ (check-release-profile.py);
@@ -287,7 +289,35 @@ def expected_members(stem, target):
     return [f"{stem}/BUILD-INFO.json"] + [f"{stem}/{name}" for name in binaries(target)]
 
 
-def qualify(out, version, commit, target, allow_note=False, team_id=None):
+def builder_outputs(path, commit, target, archive):
+    """Check the release run and return the digests recorded from target/release."""
+    require(target == "x86_64-unknown-linux-musl", "builder manifest requires Linux musl")
+    record = json.loads(path.read_bytes())
+    require(isinstance(record, dict) and record.get("schema") == "commons.builder-manifest.v1"
+            and record.get("phase") == "release" and record.get("state") == "ran"
+            and record.get("commit") == commit, "wrong builder manifest or source commit")
+    runs = record.get("runs")
+    require(isinstance(runs, list) and len(runs) == 1 and isinstance(runs[0], dict)
+            and runs[0].get("exit") == 0, "builder release did not succeed")
+    release = record.get("release")
+    require(isinstance(release, dict) and release.get("src_commit") == commit
+            and release.get("target") == target and release.get("script") == "scripts/build-node.sh"
+            and release.get("script_sha256") == digest(SCRIPTS / "build-node.sh"),
+            "builder release source, target or build script mismatch")
+    files = release.get("files")
+    require(isinstance(files, list) and all(isinstance(row, dict) for row in files),
+            "invalid builder files")
+    matches = [row for row in files if row.get("name") == archive["file"]]
+    require(len(matches) == 1 and matches[0].get("bytes") == archive["size"]
+            and matches[0].get("sha256") == archive["sha256"], "builder archive mismatch")
+    outputs = release.get("binaries")
+    names = [Path(relative).name for relative in binaries(target)]
+    require(isinstance(outputs, list) and all(isinstance(row, dict) for row in outputs)
+            and [row.get("name") for row in outputs] == names, "builder binary inventory mismatch")
+    return {row["name"]: row for row in outputs}
+
+
+def qualify(out, version, commit, target, allow_note=False, team_id=None, builder_manifest=None):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "commit must be 40 lowercase hex digits")
     require(re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]*", version), "unsafe version")
     native = TARGETS.get((platform.system(), platform.machine())) == target
@@ -309,6 +339,8 @@ def qualify(out, version, commit, target, allow_note=False, team_id=None):
         header = stream.read(10)
     require(header[:4] == b"\x1f\x8b\x08\x00" and header[4:8] == bytes(4),
             "gzip must have no variable flags/name/time")
+    outputs = (builder_outputs(builder_manifest, commit, target, expected)
+               if builder_manifest is not None else None)
     claim = signing_claim(out, "node", name, expected["sha256"], target, binaries(target))
     check_claim_team(claim, team_id)
     with tarfile.open(archive, "r:gz") as bundle, tempfile.TemporaryDirectory() as temporary:
@@ -347,8 +379,14 @@ def qualify(out, version, commit, target, allow_note=False, team_id=None):
                 shutil.copyfileobj(source, destination)
             binary.chmod(0o755)
             built = out / "target" / target / "release" / Path(relative).name
-            require(built.is_file() and digest(built) == digest(binary),
-                    f"archive {relative} differs from build output")
+            if outputs is not None:
+                row = outputs[built.name]
+                require(row.get("bytes") == binary.stat().st_size
+                        and row.get("sha256") == digest(binary),
+                        f"archive {relative} differs from builder output")
+            if outputs is None or built.exists():
+                require(built.is_file() and digest(built) == digest(binary),
+                        f"archive {relative} differs from build output")
             if relative == "cmn-http" and target.endswith("-linux-musl"):
                 check_header(binary, target)
                 check_thread_stack(binary, relative)
@@ -389,10 +427,12 @@ def main():
     parser.add_argument("--allow-note", action="store_true",
                         help="accept a BUILD-INFO note (a proof build, not a candidate)")
     parser.add_argument("--team-id", help="the Developer ID team a notarised output must carry")
+    parser.add_argument("--builder-manifest", type=Path,
+                        help="independently obtained Linux release run with build output hashes")
     arguments = parser.parse_args()
     try:
         qualify(arguments.out.resolve(), arguments.version, arguments.commit, arguments.target,
-                arguments.allow_note, arguments.team_id)
+                arguments.allow_note, arguments.team_id, arguments.builder_manifest)
     except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"check-node-artifacts: {error}\n")
 

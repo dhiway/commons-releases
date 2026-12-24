@@ -303,6 +303,53 @@ class NodeArchiveChecks(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, refusal):
                             self.qualify()
 
+    def test_builder_manifest_checks_original_binaries_even_after_repack(self):
+        self.use("x86_64-unknown-linux-musl")
+        release = self.out / "target" / self.target / "release"
+        archive = self.out / f"{self.stem}.tar.gz"
+
+        def entry(path):
+            return dict(name=path.name, bytes=path.stat().st_size, sha256=node.digest(path))
+
+        paths = [release / Path(name).name for name in node.binaries(self.target)]
+        for path in paths:
+            path.write_bytes(elf_header((node.MUSL_THREAD_STACK,)))
+        self.pack()
+        build = dict(src_commit=COMMIT, target=self.target, script="scripts/build-node.sh",
+                     script_sha256=node.digest(SCRIPTS / "build-node.sh"),
+                     files=[entry(archive)], binaries=[entry(path) for path in paths])
+        record = dict(schema="commons.builder-manifest.v1", phase="release", state="ran",
+                      commit=COMMIT, runs=[dict(exit=0)], release=build)
+        manifest = self.root / "builder.json"
+
+        def check():
+            manifest.write_text(json.dumps(record))
+            with patch.object(node.platform, "system", return_value="TEST"), \
+                    patch("sys.stdout", io.StringIO()):
+                self.qualify(builder_manifest=manifest)
+
+        moved = self.root / "saved"
+        release.rename(moved)
+        check()
+        with self.assertRaisesRegex(ValueError, "differs from build output"):
+            self.qualify()
+        for key, wrong in (("src_commit", "3" * 40), ("target", "other"),
+                           ("script_sha256", "0" * 64), ("binaries", build["binaries"][:-1])):
+            with self.subTest(key=key), patch.dict(build, {key: wrong}), \
+                    self.assertRaisesRegex(ValueError, "builder"):
+                check()
+        with patch.dict(record, runs=[dict(exit=1)]), self.assertRaisesRegex(ValueError, "succeed"):
+            check()
+        moved.rename(release)
+        paths[-1].write_bytes(paths[-1].read_bytes() + b"changed")
+        self.pack()
+        release.rename(moved)
+        with self.assertRaisesRegex(ValueError, "builder archive mismatch"):
+            check()
+        build["files"] = [entry(archive)]
+        with self.assertRaisesRegex(ValueError, "worker differs from builder output"):
+            check()
+
     def test_member_set_follows_the_target(self):
         self.assertEqual(node.binaries("aarch64-apple-darwin"), ["cmn", "cmn-http"])
         self.assertEqual(node.binaries("x86_64-unknown-linux-musl"),

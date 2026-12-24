@@ -50,6 +50,26 @@ The Mac host must run macOS 26 or later. The builder sets MACOSX_DEPLOYMENT_TARG
 
 The artifact checker validates exact members and order, regular files, modes, owners, timestamps, gzip and PAX metadata, BUILD-INFO fields, source profiles, assets.json and SHA256SUMS, and equality with target output. Native checks run stripping, static linkage and both executable versions, plus the CLI's JSON revision. Cross-host checks read headers and stack sizes but explicitly report executable checks NOT RUN. Keep native gate evidence separate from archive-only qualification.
 
+### Checking an AWS Linux build
+
+Use the release run's trusted `manifest.json` from the builder evidence store.
+Obtain it independently of any distribution files. Verify the expected run,
+source and release tooling commits before running the checker. The manifest is
+an input to verification and carries no signature of its own. Keep the original
+`assets.json`, `SHA256SUMS` and archive together in an empty output directory.
+Export the same Node revision into its `src/` directory for the profile checks.
+
+```sh
+mkdir "$OUT/src"
+git -C "$NODE" archive "$commit" | tar -x -C "$OUT/src"
+python3 scripts/check-node-artifacts.py --out "$OUT" --version "$VERSION" \
+  --commit "$commit" --target x86_64-unknown-linux-musl --builder-manifest "$RUN/manifest.json"
+```
+
+The checker matches the archive and each executable to the hashes captured by
+the builder. Any local build outputs present must also match. Run this on
+x86-64 Linux to qualify linkage, stripping and versions, and retain stdout.
+
 ## Signing and notarising the macOS binaries
 
 Owner ruling, 2026-12-03: the macOS binaries `cmn` and `cmn-http`, are notarised. `scripts/notarize-macos.sh` does it, as a step
