@@ -22,35 +22,75 @@ manifest before downloading an asset. The verifier itself works offline.
 | `scripts/check-release-profile.py`, `scripts/check-stripped.sh` | The release-profile and stripped-binary checks `build-node.sh` runs. |
 | `scripts/sign-manifest.sh` | Signs a channel's manifest and verifies the result. |
 
-The current public release remains **0.9.55 beta** ([release notes and files](https://github.com/dhiway/commons-releases/releases/tag/v0.9.55)). Its signed schema 1 manifest in `beta/` is preserved unchanged.
+## Install the unified Node
 
-**0.9.57 is the upcoming unified beta.** Schema 2 tooling and examples here prepare that release; they do not authenticate the current schema 1 manifest. No 0.9.57 download is available until its artifacts and signed manifest are published.
+<a id="install-the-upcoming-unified-node"></a>
 
-## Install the upcoming unified Node
+[Download Node 0.9.57 beta](https://github.com/dhiway/commons-releases/releases/tag/v0.9.57).
+The archive includes the `cmn` CLI and daemon, `cmn-http` and, on Linux,
+the workbook worker. The [App beta](https://github.com/dhiway/commons-app/releases/tag/v0.9.50)
+is a separate download.
 
-Once 0.9.57 is published, download `commons-node-0.9.57-<target>.tar.gz` and `SHA256SUMS` from its release page. The targets are `aarch64-apple-darwin` (Apple silicon, macOS 26 or later) and `x86_64-unknown-linux-musl` (x86-64 Linux). Verify the checksum before extracting:
+**Use a fresh installation and a new data directory.** Keep earlier installations
+and data intact. The previous `cmns` updater cannot read schema 2. There is no
+migration or mixed-version support. The commands below assume a user account
+without an existing Commons installation or service.
+
+Download `SHA256SUMS` and one archive into an empty directory. From that
+directory, run the two lines for your platform.
+
+**Apple silicon on macOS 26 or later**
 
 ```sh
-# macOS; on Linux use sha256sum -c SHA256SUMS --ignore-missing
+archive=commons-node-0.9.57-aarch64-apple-darwin
 shasum -a 256 -c SHA256SUMS --ignore-missing
-tar -xzf commons-node-0.9.57-<target>.tar.gz
-mkdir -p ~/.local/bin
-install -m 755 commons-node-0.9.57-<target>/cmn ~/.local/bin/cmn
 ```
 
-The checksum must print `OK`. Replace `<target>` with your platform triple. Keep the extracted archive together: it also contains `cmn-http` and, on Linux, the workbook worker. Install the managed distribution and follow its setup prompts:
+**x86-64 Linux**
 
 ```sh
-cmn --version
+archive=commons-node-0.9.57-x86_64-unknown-linux-musl
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Continue only if the selected archive prints `OK`. Extract it and check that
+both programs report `0.9.57` and commit `824aae45203b81a4f8377944ae28807711212f47`.
+
+```sh
+tar -xzf "$archive.tar.gz"
+"$archive/cmn" --version
+"$archive/cmn-http" --version
+```
+
+Keep the extracted directory together. Install the CLI in a directory you own
+that other users cannot write to. The commands below add it to the current
+shell's path. To keep it there, add the `export` line to your shell profile.
+
+```sh
+(umask 022 && mkdir -p "$HOME/.local/bin")
+install -m 755 "$archive/cmn" "$HOME/.local/bin/cmn"
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+If you previously used `umask 002`, check the permissions on both directories.
+The updater rejects group-writable installation paths. For personal directories
+you own, use `chmod g-w "$HOME/.local" "$HOME/.local/bin"` if needed.
+
+The checksum above checks integrity against the release files.
+`cmn node install` fetches and verifies the signed beta manifest before
+installing the managed distribution. Check [the beta manifest](beta/manifest.json)
+first. If it still lists 0.9.55, wait for [sequence 8](https://github.com/dhiway/commons-releases/pull/13)
+before running these commands. Follow the setup prompts and restart the node
+to admit the sidecar's key.
+
+```sh
 cmn node install
 cmn sidecar init
 cmn node restart
 cmn update check
 ```
 
-Install into a folder you own so updates can replace the CLI. If your shell cannot find `cmn`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile and open a new terminal. Avoid group-writable install folders: under umask `002`, run `chmod g-w ~/.local ~/.local/bin`. Run `cmn --help` and `cmn node install --help` for setup and service options.
-
-Use a fresh data directory for this unified beta. Existing beta data is not migrated. Keep older data intact and follow the published release notes before changing installations.
+Run `cmn node install --help` for data directory and service options.
 
 ## Channel policy
 
@@ -85,10 +125,14 @@ The exact commands are in [docs/signing.md](docs/signing.md).
 
 ## Verifying a manifest
 
+For the 0.9.57 beta, run this from the repository root after the signed
+sequence 8 manifest lands. Put the downloaded archives in `~/Downloads/commons`.
+If you have already accepted a higher sequence, use that number instead.
+
 ```sh
 cargo run --release -p commons-release-verify -- \
-  --manifest <schema-2-manifest> --key keys/beta-1.pub --channel beta \
-  --last-sequence 41 --assets ~/Downloads/commons
+  --manifest beta/manifest.json --key keys/beta-1.pub --channel beta \
+  --last-sequence 8 --assets ~/Downloads/commons
 ```
 
 It exits 0 when every check passes, 20 when one fails (stderr names it:

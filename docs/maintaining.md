@@ -32,9 +32,14 @@ and it never uses the network.
 | `scripts/test_artifact_checks.py`, `scripts/test_node_artifact_checks.py`, `scripts/test_notarize_macos.py`, `scripts/test-manifest-dry-run.py` | Cheap artifact and signing regressions (ad hoc, with a stand-in notarytool) and an offline manifest exercise with temporary TEST keys. |
 | `scripts/sign-manifest.sh` | Signs a channel's manifest and verifies the result. |
 
-The upcoming unified release is **0.9.57 beta**, using schema 2 and a single Node archive per platform. It is not yet signed or published. Current signed beta bytes and public keys remain unchanged; this schema 2 verifier intentionally rejects the live schema 1 manifest.
-
-The `beta` channel is live. Its first manifest (sequence 1, release 0.9.49) was published on 2026-12-03. The current one is sequence 7, release 0.9.55, published 2026-12-16T05:30:00Z. It expires on 2027-01-15T05:30:00Z (a manifest carries its own `expires`; see [manifest.md](manifest.md)), so a new one must be signed and merged before then, or every installed `cmns` on the channel refuses to check, update or install.
+[Node 0.9.57](https://github.com/dhiway/commons-releases/releases/tag/v0.9.57)
+is available as one archive per platform. Until [PR 13](https://github.com/dhiway/commons-releases/pull/13)
+is signed and merged, the live channel stays at sequence 7. The proposed
+schema 2 manifest uses sequence 8 and expires on 23 January 2027 at 14:00 UTC. Verify the published
+[manifest](../beta/manifest.json) and signature before announcing the channel.
+Sequence 7 distributes 0.9.55 and expires on 15 January 2027 at 05:30 UTC.
+The new verifier rejects that schema 1 manifest. Publish a higher signed
+sequence before the active manifest expires.
 
 ## Channel policy
 
@@ -66,7 +71,10 @@ scripts/notarize-macos.sh --out <build-node.sh --out> --component node \
 
 The three macOS binaries of every release from 0.9.49 to 0.9.55 were signed and notarised this way.
 
-Release 0.9.49 (2026-12-03) is the first built this way: four archives from one `commons-node` commit, the Linux pair on the AWS builders and the macOS pair on a Mac, hosted as a GitHub pre-release. Each later release's four archives also come from one `commons-node` commit, named in its release notes; 0.9.55's is `de9cec57a2b9e5f11f1049ee098b867a4104ff0e`. See [building.md](building.md).
+Releases 0.9.49 through 0.9.55 used four archives per release.
+Starting with 0.9.57, the CLI and daemon share one binary. Build both
+platform archives from the same Node commit and record it in the release
+notes. See [building.md](building.md).
 
 ## The set rule
 
@@ -87,10 +95,14 @@ The exact commands are in [signing.md](signing.md).
 
 ## Verifying a manifest
 
+For the 0.9.57 beta, run this from the repository root after the signed
+sequence 8 manifest lands. Put the downloaded archives in `~/Downloads/commons`.
+If you have already accepted a higher sequence, use that number instead.
+
 ```sh
 cargo run --release -p commons-release-verify -- \
-  --manifest <schema-2-manifest> --key keys/beta-1.pub --channel beta \
-  --last-sequence 41 --assets ~/Downloads/commons
+  --manifest beta/manifest.json --key keys/beta-1.pub --channel beta \
+  --last-sequence 8 --assets ~/Downloads/commons
 ```
 
 It exits 0 when every check passes, 20 when one fails (stderr names it:

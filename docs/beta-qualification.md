@@ -125,8 +125,13 @@ VERIFY must be a trusted executable built from RELEASES_SHA; no script falls
 back to compiling it. All signatures in this exercise use newly generated
 disposable TEST keys in a temporary repository; example assets remain local. Native Linux fixture coverage must run on Linux. macOS notarization tests sign C fixtures ad hoc, submit only to a stand-in notarytool and never reach Apple. These checks do not prove a real release was signed or notarized.
 
-## Upcoming unified beta
+## Unified beta
 
-0.9.57 is upcoming. The signed 0.9.55 schema 1 beta stays current until the new artifacts and schema 2 manifest are signed and published. Do not replace live beta bytes during tooling qualification. Use a new data directory; no migration or mixed-version support is provided.
+After [PR 13](https://github.com/dhiway/commons-releases/pull/13) lands,
+use the published archives for [0.9.57](https://github.com/dhiway/commons-releases/releases/tag/v0.9.57)
+to verify both downloads against the signed schema 2 manifest. Confirm that
+sequence 8 names the reviewed Node commit and requires a new data directory.
+Keep the previous installation intact. Tooling tests use disposable data
+and must leave the live channel unchanged.
 
 A real release requires native Node and sidecar smoke tests, the musl workbook workload, macOS Developer ID signing and notarization ([building.md](building.md#signing-and-notarising-the-macos-binaries)), and download verification from the final signed manifest. Record full commits, optimized release flags, artifact hashes, what ran and what remains unproved.
