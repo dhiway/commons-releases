@@ -1,28 +1,28 @@
 {
   "schema": 2,
   "channel": "beta",
-  "published": "2026-12-24T14:00:00Z",
-  "sequence": 8,
-  "expires": "2027-01-23T14:00:00Z",
+  "published": "2026-12-26T06:59:23Z",
+  "sequence": 9,
+  "expires": "2027-01-25T06:59:23Z",
   "sets": [
     {
-      "id": "0.9.57",
-      "format_change": true,
-      "requires_data_dir": "new",
+      "id": "0.9.58",
+      "format_change": false,
+      "requires_data_dir": "same",
       "components": {
         "node": {
-          "version": "0.9.57",
-          "commit": "824aae45203b81a4f8377944ae28807711212f47",
+          "version": "0.9.58",
+          "commit": "1a59ea6bf5965fe9b9b553131052bde1238ddf09",
           "assets": {
             "aarch64-apple-darwin": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.57/commons-node-0.9.57-aarch64-apple-darwin.tar.gz",
-              "sha256": "75173971895ab6799a7d25c48a25dd276b49bacf0f38fd0306d36ca53a4b55a8",
-              "size": 65828345
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.58/commons-node-0.9.58-aarch64-apple-darwin.tar.gz",
+              "sha256": "e68e96b405b2f1013550377819944823637199cf33b98209f1b1e1cdf0f26d50",
+              "size": 65828391
             },
             "x86_64-unknown-linux-musl": {
-              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.57/commons-node-0.9.57-x86_64-unknown-linux-musl.tar.gz",
-              "sha256": "402c78fd93a3f0c7b09fe55ab4bf1cc422b3f65d04f1e396cdb2ae1eef3a0902",
-              "size": 96531700
+              "url": "https://github.com/dhiway/commons-releases/releases/download/v0.9.58/commons-node-0.9.58-x86_64-unknown-linux-musl.tar.gz",
+              "sha256": "762df4ee99549463b5df7aa0da9385f57ae383690de0361d284dd1d0a6c06e40",
+              "size": 96538068
             }
           },
           "storage_format": 14,
@@ -30,7 +30,7 @@
           "notarized": true
         }
       },
-      "notes_url": "https://github.com/dhiway/commons-releases/releases/tag/v0.9.57",
+      "notes_url": "https://github.com/dhiway/commons-releases/releases/tag/v0.9.58",
       "build_profile": "release: lto=true, codegen-units=1, strip=true"
     }
   ]
