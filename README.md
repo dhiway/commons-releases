@@ -26,15 +26,22 @@ manifest before downloading an asset. The verifier itself works offline.
 
 <a id="install-the-upcoming-unified-node"></a>
 
-[Download Node 0.9.57 beta](https://github.com/dhiway/commons-releases/releases/tag/v0.9.57).
+[Download Node 0.9.58 beta](https://github.com/dhiway/commons-releases/releases/tag/v0.9.58).
 The archive includes the `cmn` CLI and daemon, `cmn-http` and, on Linux,
-the workbook worker. The [App beta](https://github.com/dhiway/commons-app/releases/tag/v0.9.50)
+the workbook worker. The [App beta](https://github.com/dhiway/commons-app/releases/tag/v0.9.51)
 is a separate download.
 
-**Use a fresh installation and a new data directory.** Keep earlier installations
-and data intact. The previous `cmns` updater cannot read schema 2. There is no
-migration or mixed-version support. The commands below assume a user account
-without an existing Commons installation or service.
+**Upgrading from 0.9.57?** Keep your data directory. Wait for the signed
+[beta manifest](beta/manifest.json) to list 0.9.58 at sequence 9 before
+running `cmn update check`. Exit code 10 means an update is available.
+For a managed installation, preview it with `cmn update apply --dry-run`.
+Review the plan, then run `cmn update apply` to upgrade the CLI, daemon and
+sidecar together.
+
+For versions before 0.9.57, keep the earlier installation and data intact.
+Start fresh with a new data directory. The old `cmns` updater cannot read
+schema 2. The steps below assume a user account without an existing Commons
+installation or service.
 
 Download `SHA256SUMS` and one archive into an empty directory. From that
 directory, run the two lines for your platform.
@@ -42,19 +49,19 @@ directory, run the two lines for your platform.
 **Apple silicon on macOS 26 or later**
 
 ```sh
-archive=commons-node-0.9.57-aarch64-apple-darwin
+archive=commons-node-0.9.58-aarch64-apple-darwin
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
 **x86-64 Linux**
 
 ```sh
-archive=commons-node-0.9.57-x86_64-unknown-linux-musl
+archive=commons-node-0.9.58-x86_64-unknown-linux-musl
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
 Continue only if the selected archive prints `OK`. Extract it and check that
-both programs report `0.9.57` and commit `824aae45203b81a4f8377944ae28807711212f47`.
+both programs report `0.9.58` and commit `1a59ea6bf5965fe9b9b553131052bde1238ddf09`.
 
 ```sh
 tar -xzf "$archive.tar.gz"
@@ -79,9 +86,8 @@ you own, use `chmod g-w "$HOME/.local" "$HOME/.local/bin"` if needed.
 The checksum above checks integrity against the release files.
 `cmn node install` fetches and verifies the signed beta manifest before
 installing the managed distribution. Check [the beta manifest](beta/manifest.json)
-first. If it still lists 0.9.55, wait for [sequence 8](https://github.com/dhiway/commons-releases/pull/13)
-before running these commands. Follow the setup prompts and restart the node
-to admit the sidecar's key.
+first. Once it lists 0.9.58 at sequence 9, run these commands. Follow the
+setup prompts and restart the node to admit the sidecar's key.
 
 ```sh
 cmn node install
@@ -125,14 +131,14 @@ The exact commands are in [docs/signing.md](docs/signing.md).
 
 ## Verifying a manifest
 
-For the 0.9.57 beta, run this from the repository root after the signed
-sequence 8 manifest lands. Put the downloaded archives in `~/Downloads/commons`.
+For the 0.9.58 beta, run this from the repository root after the signed
+sequence 9 manifest lands. Put the downloaded archives in `~/Downloads/commons`.
 If you have already accepted a higher sequence, use that number instead.
 
 ```sh
 cargo run --release -p commons-release-verify -- \
   --manifest beta/manifest.json --key keys/beta-1.pub --channel beta \
-  --last-sequence 8 --assets ~/Downloads/commons
+  --last-sequence 9 --assets ~/Downloads/commons
 ```
 
 It exits 0 when every check passes, 20 when one fails (stderr names it:
