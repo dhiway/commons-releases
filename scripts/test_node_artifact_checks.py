@@ -360,7 +360,13 @@ class NodeArchiveChecks(unittest.TestCase):
         loader = "[Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]"
         needed = "(NEEDED) Shared library: [libc.so.6]"
         node.check_gnu_linkage(loader, needed + "\n(NEEDED) Shared library: [libstdc++.so.6]")
+        dependency = "(NEEDED) Shared library: [ld-linux-x86-64.so.2]"
+        linked = needed + "\n" + dependency
+        node.check_gnu_linkage(loader, linked)
         for program, dynamic in [("", needed), (loader + loader, needed),
+                                 (loader, dependency), (loader, linked + "\n" + dependency),
+                                 (loader, linked.replace("ld-linux", "/tmp/ld-linux")),
+                                 (loader, linked.replace("x86-64.so.2", "aarch64.so.1")),
                                  (loader.replace("lib64", "tmp"), needed),
                                  (loader, ""), (loader, needed + "\n(NEEDED) [libduckdb.so]"),
                                  (loader, needed + "\n(RPATH) [/tmp]"),

@@ -71,6 +71,8 @@ SDK = "capabilities/runtime/crates/commons-capabilities"
 EXTENSIONS = ("excel.duckdb_extension", "sqlite_scanner.duckdb_extension")
 RESOURCES = ("LICENSES.txt", "SDK-artifacts.json", *EXTENSIONS)
 GNU_LIBRARIES = {
+    # The GNU C++ binaries can also name the required interpreter in DT_NEEDED.
+    "ld-linux-x86-64.so.2",
     "libc.so.6", "libgcc_s.so.1", "libm.so.6", "libstdc++.so.6", "libatomic.so.1",
     "libdl.so.2", "libpthread.so.0", "librt.so.1", "libz.so.1", "libssl.so.3", "libcrypto.so.3",
 }
