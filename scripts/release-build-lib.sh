@@ -40,7 +40,7 @@ release_args() {
 release_targets() {
   case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) HOST_FAMILY=darwin DEFAULT=aarch64-apple-darwin ;;
-    Linux-x86_64) HOST_FAMILY=linux DEFAULT=x86_64-unknown-linux-musl ;;
+    Linux-x86_64) HOST_FAMILY=linux DEFAULT=x86_64-unknown-linux-gnu ;;
     Linux-aarch64) HOST_FAMILY=linux DEFAULT=aarch64-unknown-linux-musl ;;
     *) die "unsupported host $(uname -s)-$(uname -m)" ;;
   esac
@@ -48,8 +48,9 @@ release_targets() {
   for t in "${TARGETS[@]}"; do
     case "$t" in
       *-apple-darwin) [ "$HOST_FAMILY" = darwin ] || die "$t builds on a Mac, not on this host" ;;
+      x86_64-unknown-linux-gnu) [ "$DEFAULT" = "$t" ] || die "$t requires an x86-64 Linux host" ;;
       *-linux-musl) [ "$HOST_FAMILY" = linux ] || die "$t builds on a Linux host, not on this one" ;;
-      *) die "$t is not a release target (darwin or linux-musl)" ;;
+      *) die "$t is not a release target (darwin, x86-64 linux-gnu or linux-musl)" ;;
     esac
   done
 }
@@ -173,11 +174,11 @@ release_version() {
 release_cc() {
   local t=$1 tu=${1//-/_} pair maps=''
   local cc_var="CC_$tu" cxx_var="CXX_$tu" cflags_var="CFLAGS_$tu" cxxflags_var="CXXFLAGS_$tu"
-  if [ "$HOST_FAMILY" = linux ] && [ -z "${!cc_var:-}" ]; then
+  if [[ "$t" = *-linux-musl ]] && [ -z "${!cc_var:-}" ]; then
     command -v musl-gcc >/dev/null || die "musl-gcc not found; install musl-tools (ring compiles C)"
     export "$cc_var=musl-gcc"
   fi
-  if [ "$HOST_FAMILY" = linux ] && [ "${2:-}" = cxx ]; then
+  if [[ "$t" = *-linux-musl ]] && [ "${2:-}" = cxx ]; then
     local gxx="${t%%-*}-linux-musl-g++" linker_var
     linker_var=CARGO_TARGET_$(printf '%s' "$t" | tr 'a-z-' 'A-Z_')_LINKER
     if [ -z "${!cxx_var:-}" ]; then

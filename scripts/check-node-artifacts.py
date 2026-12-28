@@ -14,10 +14,12 @@ It checks:
   exactly the one archive commons-node-V-T.tar.gz;
 - gzip metadata that does not vary (no flags, name or time);
 - the archive's members, exactly and in order: BUILD-INFO.json, cmn, cmn-http,
-  and on x86_64-unknown-linux-* commons-workbook-runtime/commons-workbook-worker
+  on x86_64-unknown-linux-* commons-workbook-runtime/commons-workbook-worker
+  and on Ubuntu, the read-only commons-reader-runtime files
   (the archive contract of the 2026-12-03 cmn node-install design); each a
   regular file (no link, directory or device), BUILD-INFO.json 0644 and the
-  binaries 0755, owned by 0:0 with no names, all with one timestamp, and with
+  main binaries 0755, reader 0555 and reader resources 0444,
+  owned by 0:0 with no names, all with one timestamp, and with
   no PAX extended header except a "path" record equal to the member's
   expected name (Python writes one for a name over 100 bytes);
 - BUILD-INFO.json: exactly component "node", version, commit, target,
@@ -29,8 +31,9 @@ It checks:
   uses as every thread's default stack size, is at least 8 MiB (DuckDB needs
   it; MUSL_THREAD_STACK below). cmn and the worker carry no DuckDB.
 
-On the target's own host it also checks each binary is stripped and, on
-Linux, statically linked, and runs `cmn --version` and `cmn-http --version`,
+On the native host it checks stripping. On Linux it checks static musl
+linkage or the Ubuntu loader and shared libraries.
+It runs `cmn --version` and `cmn-http --version`,
 which must print `cmn V (SHA)` and `cmn-http V (SHA)`. On any other host it
 first prints a NOT RUN line naming those checks, and then says "qualified
 without the run checks" instead of "qualified". Run it only on trusted build
@@ -43,6 +46,7 @@ and check each binary's signature on macOS.
 import argparse
 import hashlib
 import json
+import os
 import platform
 import plistlib
 import re
@@ -61,6 +65,15 @@ PROFILE = "release: lto=true, codegen-units=1, strip=true"
 MACOS_MINIMUM = "26.0"
 NOTARIZATION = "NOTARIZATION.json"
 ENTITLEMENTS = SCRIPTS / "entitlements"
+GNU = "x86_64-unknown-linux-gnu"
+READER = "commons-reader-runtime"
+SDK = "capabilities/runtime/crates/commons-capabilities"
+EXTENSIONS = ("excel.duckdb_extension", "sqlite_scanner.duckdb_extension")
+RESOURCES = ("LICENSES.txt", "SDK-artifacts.json", *EXTENSIONS)
+GNU_LIBRARIES = {
+    "libc.so.6", "libgcc_s.so.1", "libm.so.6", "libstdc++.so.6", "libatomic.so.1",
+    "libdl.so.2", "libpthread.so.0", "librt.so.1", "libz.so.1", "libssl.so.3", "libcrypto.so.3",
+}
 TARGETS = {
     ("Darwin", "arm64"): "aarch64-apple-darwin",
     ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
@@ -127,10 +140,24 @@ def check_header(binary, target):
         require(machine == 62 and kind in (2, 3), "expected an x86_64 ELF executable")
 
 
+def check_gnu_linkage(program, dynamic):
+    loaders = re.findall(r"Requesting program interpreter: ([^\]]+)\]", program)
+    require(loaders == ["/lib64/ld-linux-x86-64.so.2"], "unexpected Ubuntu loader")
+    needed = re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", dynamic)
+    require("libc.so.6" in needed and set(needed) <= GNU_LIBRARIES
+            and len(set(needed)) == len(needed) == dynamic.count("(NEEDED)")
+            and not re.search(r"\((?:RPATH|RUNPATH)\)", dynamic),
+            "unexpected Ubuntu libraries or runtime search paths")
+
+
 def check_native(binary, target):
-    """The format, then static Linux linkage and stripping, with the host's tools."""
+    """The format, then target-specific Linux linkage and stripping, with the host's tools."""
     check_header(binary, target)
-    if target != "aarch64-apple-darwin":
+    if target == GNU:
+        check_gnu_linkage(*(subprocess.check_output(["readelf", flag, str(binary)], text=True,
+                                                    env={**os.environ, "LC_ALL": "C"})
+                            for flag in ("-lW", "-dW")))
+    elif target != "aarch64-apple-darwin":
         for arguments, forbidden in ((["-lW"], "INTERP"), (["-dW"], "(NEEDED)")):
             output = subprocess.check_output(["readelf", *arguments, str(binary)], text=True)
             require(forbidden not in output, f"musl artifact has dynamic dependency: {forbidden}")
@@ -282,16 +309,57 @@ def binaries(target):
     names = ["cmn", "cmn-http"]
     if target.startswith("x86_64-unknown-linux-"):
         names.append(WORKER)
+    if target == GNU:
+        names.append(f"{READER}/commons-reader")
     return names
 
 
 def expected_members(stem, target):
-    return [f"{stem}/BUILD-INFO.json"] + [f"{stem}/{name}" for name in binaries(target)]
+    names = ["BUILD-INFO.json", *binaries(target)]
+    if target == GNU:
+        names.extend(f"{READER}/{name}" for name in (*RESOURCES, "manifest.json"))
+    return [f"{stem}/{name}" for name in names]
+
+
+def check_reader(bundle, stem, out, commit):
+    """Bind every packaged file to the Node export, including the decoded SDK artifacts."""
+    prefix = f"{stem}/{READER}/"
+    fixture = out / "src" / SDK / "tests/fixtures/readers/extensions"
+    with bundle.extractfile(prefix + "manifest.json") as stream:
+        manifest = json.load(stream)
+    require(isinstance(manifest, dict)
+            and manifest.get("schema") == "commons.sidecar.native-reader-package.v1"
+            and manifest.get("platform") == "linux_amd64" and manifest.get("engine") == "v2.0.1"
+            and manifest.get("nodeSourceHead") == manifest.get("sdkRevision") == commit
+            and manifest.get("sdkSource") == SDK, "reader source or platform mismatch")
+    inventory = manifest.get("files")
+    require(isinstance(inventory, dict) and set(inventory) == {"commons-reader", *RESOURCES},
+            "unexpected reader inventory")
+    pinned = json.loads((fixture / "manifest.json").read_bytes())
+    pinned["artifacts"].sort(key=lambda row: row["uncompressed_path"])
+    with bundle.extractfile(prefix + "SDK-artifacts.json") as stream:
+        require(manifest.get("pinnedArtifacts") == json.load(stream) == pinned
+                and pinned.get("schema") == "commons.native-reader-artifacts.pinned.v1"
+                and [row["uncompressed_path"] for row in pinned["artifacts"]]
+                == ["linux_amd64/" + name for name in EXTENSIONS], "reader SDK pins differ")
+    for name, facts in inventory.items():
+        member = bundle.getmember(prefix + name)
+        with bundle.extractfile(member) as stream:
+            sha = hashlib.file_digest(stream, "sha256").hexdigest()
+        expected = {"sha256": sha, "bytes": member.size, "mode": f"{member.mode:04o}"}
+        require(member.size > 0 and facts == expected,
+                f"reader inventory mismatch for {name}")
+        if name == "LICENSES.txt":
+            require(sha == digest(fixture / name), "reader licenses differ")
+        elif name in EXTENSIONS:
+            row = pinned["artifacts"][EXTENSIONS.index(name)]
+            require(sha == row["uncompressed_sha256"] and member.size == row["uncompressed_bytes"],
+                    f"reader extension differs from SDK pin for {name}")
 
 
 def builder_outputs(path, commit, target, archive):
     """Check the release run and return the digests recorded from target/release."""
-    require(target == "x86_64-unknown-linux-musl", "builder manifest requires Linux musl")
+    require(target in (GNU, "x86_64-unknown-linux-musl"), "builder manifest requires x86-64 Linux")
     record = json.loads(path.read_bytes())
     require(isinstance(record, dict) and record.get("schema") == "commons.builder-manifest.v1"
             and record.get("phase") == "release" and record.get("state") == "ran"
@@ -320,7 +388,8 @@ def builder_outputs(path, commit, target, archive):
 def qualify(out, version, commit, target, allow_note=False, team_id=None, builder_manifest=None):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "commit must be 40 lowercase hex digits")
     require(re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]*", version), "unsafe version")
-    native = TARGETS.get((platform.system(), platform.machine())) == target
+    host = (platform.system(), platform.machine())
+    native = TARGETS.get(host) == target or (target == GNU and host == ("Linux", "x86_64"))
     for workspace in (out / "src", out / "src" / "sidecar"):
         subprocess.run([sys.executable, str(SCRIPTS / "check-release-profile.py"), str(workspace)],
                        check=True)
@@ -349,6 +418,8 @@ def qualify(out, version, commit, target, allow_note=False, team_id=None, builde
                 f"unexpected archive members/order: {[member.name for member in members]}")
         for member, wanted_name in zip(members, expected_members(stem, target)):
             mode = 0o644 if member.name.endswith("/BUILD-INFO.json") else 0o755
+            if wanted_name.startswith(f"{stem}/{READER}/"):
+                mode = 0o555 if wanted_name.endswith("/commons-reader") else 0o444
             require(member.isfile(), f"archive member {member.name} is not a regular file")
             require(member.mode == mode, f"archive member {member.name} has mode "
                     f"{member.mode:o}, expected {mode:o}")
@@ -373,6 +444,8 @@ def qualify(out, version, commit, target, allow_note=False, team_id=None, builde
             require(info.get(key) == value, f"BUILD-INFO {key} mismatch")
         require(isinstance(info.get("rustc"), str) and info["rustc"].startswith("rustc "),
                 "BUILD-INFO must identify rustc")
+        if target == GNU:
+            check_reader(bundle, stem, out, commit)
         for member, relative in zip(members[1:], binaries(target)):
             binary = Path(temporary) / relative.replace("/", "_")
             with bundle.extractfile(member) as source, binary.open("wb") as destination:
@@ -411,7 +484,7 @@ def qualify(out, version, commit, target, allow_note=False, team_id=None, builde
         print(f"qualified: {name} sha256={expected['sha256']} size={expected['size']}")
     else:
         signature = ", the signatures" if target.endswith("-apple-darwin") else ""
-        print(f"NOT RUN on this host: stripping, static linkage and --version{signature} (the "
+        print(f"NOT RUN on this host: stripping, linkage and --version{signature} (the "
               f"archive is for {target}); run this check on that host to qualify it fully")
         print(f"qualified without the run checks: {name} sha256={expected['sha256']} "
               f"size={expected['size']}")
@@ -423,7 +496,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--target", choices=TARGETS.values(), required=True)
+    parser.add_argument("--target", choices=[*TARGETS.values(), GNU], required=True)
     parser.add_argument("--allow-note", action="store_true",
                         help="accept a BUILD-INFO note (a proof build, not a candidate)")
     parser.add_argument("--team-id", help="the Developer ID team a notarised output must carry")

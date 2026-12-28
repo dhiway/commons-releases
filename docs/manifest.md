@@ -56,7 +56,7 @@ asset         = {
   "size":   INTEGER > 0                  bytes
 }
 PLATFORM      = a target triple in [a-z0-9_-], e.g. aarch64-apple-darwin,
-                x86_64-unknown-linux-musl, universal-apple-darwin (the App)
+                x86_64-unknown-linux-gnu (Ubuntu), universal-apple-darwin (the App)
 TIMESTAMP     = RFC 3339, e.g. 2026-12-01T10:00:00Z
 ```
 

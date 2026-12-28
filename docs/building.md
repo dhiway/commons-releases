@@ -14,13 +14,20 @@ scripts/check-node-artifacts.py --out "$OUT" --version "$VERSION" \
 Set `NODE` to the Node checkout, `VERSION` to its workspace version, `OUT` to
 the desired output path and `TARGET` to the host release triple. On Apple
 Silicon the target is `aarch64-apple-darwin` with minimum macOS 26.0.
-On x86-64 Linux it is `x86_64-unknown-linux-musl`. Linux requires a musl C
-and C++ toolchain and the Cargo target linker. The offline build needs the
+For the upcoming Ubuntu 24.04 x86-64 package use `x86_64-unknown-linux-gnu`,
+the default on that host. Use the system C and C++ toolchain and binutils.
+Keep `--target x86_64-unknown-linux-musl` explicit when reproducing an older
+static archive with its own musl C and C++ toolchain and Cargo linker. The offline build needs the
 locked dependencies of both workspaces in the local Cargo cache.
 
 The exported source tree contains both workspaces. One archive contains
 `cmn`, `cmn-http`, `BUILD-INFO.json` and, on x86-64 Linux, the workbook
-worker. The build produces `assets.json` and `SHA256SUMS`. Only run native
+worker. The Ubuntu archive also includes `commons-reader-runtime/`. The build
+enables `native-readers` and runs the exported Node packager with
+`--with-sqlite`. It stages a read-only helper, the pinned DuckDB Excel and
+SQLite extensions, the licenses and the SDK and package inventories.
+No extension installation or download is needed on the user's machine.
+The build produces `assets.json` and `SHA256SUMS`. Only run native
 checks on trusted build output. Keep the exported tree and target folder
 until qualification finishes.
 
@@ -48,7 +55,7 @@ Both Rust and generated C/C++ sources are path-remapped, including sources under
 
 The Mac host must run macOS 26 or later. The builder sets MACOSX_DEPLOYMENT_TARGET=26.0 and the checker reads each binary's LC_BUILD_VERSION. It sets DYLD_FALLBACK_LIBRARY_PATH to the sysroot lib directory for Rust 1.99's rust-objcopy and rust-lld. Protected system wrappers such as perl and lockf clear DYLD variables; when using them, set the variable inside the wrapped command with env. A cargo success exit does not prove stripping: the builder refuses strip warnings and checks the artifact.
 
-The artifact checker validates exact members and order, regular files, modes, owners, timestamps, gzip and PAX metadata, BUILD-INFO fields, source profiles, assets.json and SHA256SUMS, and equality with target output. Native checks run stripping, static linkage and both executable versions, plus the CLI's JSON revision. Cross-host checks read headers and stack sizes but explicitly report executable checks NOT RUN. Keep native gate evidence separate from archive-only qualification.
+The artifact checker validates exact members and order, regular files, modes, owners, timestamps, gzip and PAX metadata, BUILD-INFO fields, source profiles, assets.json and SHA256SUMS, and equality with target output. Native checks run stripping, target-specific linkage and both executable versions, plus the CLI's JSON revision. Cross-host checks read headers and stack sizes but explicitly report executable checks NOT RUN. Keep native gate evidence separate from archive-only qualification.
 
 ### Checking an AWS Linux build
 
@@ -63,12 +70,20 @@ Export the same Node revision into its `src/` directory for the profile checks.
 mkdir "$OUT/src"
 git -C "$NODE" archive "$commit" | tar -x -C "$OUT/src"
 python3 scripts/check-node-artifacts.py --out "$OUT" --version "$VERSION" \
-  --commit "$commit" --target x86_64-unknown-linux-musl --builder-manifest "$RUN/manifest.json"
+  --commit "$commit" --target x86_64-unknown-linux-gnu --builder-manifest "$RUN/manifest.json"
 ```
 
 The checker matches the archive and each executable to the hashes captured by
 the builder. Any local build outputs present must also match. Run this on
 x86-64 Linux to qualify linkage, stripping and versions, and retain stdout.
+
+For Ubuntu, verify the SDK inventory and decoded extension hashes against the
+same exported source. Check all four executable files for the system loader,
+allowed shared libraries and absence of embedded search paths. Before release,
+install the archive on Ubuntu 24.04 with systemd PrivateTmp enabled. Confirm
+library resolution and offline workbook, SQLite and Parquet imports, then
+exercise update, rollback and uninstall. Retain evidence of which version and
+which reader files were active after each switch.
 
 ## Signing and notarising the macOS binaries
 
