@@ -55,7 +55,10 @@ def write(path, entries, epoch):
         for name, data, mode in entries:
             entry(tar, name, data, mode, epoch)
     partial = f"{path}.partial"
-    with open(partial, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
+    # Keep repacks identical across Python 3.15's change to the gzip default.
+    with open(partial, "wb") as f, gzip.GzipFile(
+        filename="", mode="wb", fileobj=f, mtime=0, compresslevel=9
+    ) as gz:
         gz.write(raw.getvalue())
     os.replace(partial, path)
 
