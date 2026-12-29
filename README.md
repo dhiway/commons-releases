@@ -26,22 +26,30 @@ manifest before downloading an asset. The verifier itself works offline.
 
 <a id="install-the-upcoming-unified-node"></a>
 
-[Download Node 0.9.58 beta](https://github.com/dhiway/commons-releases/releases/tag/v0.9.58).
-The archive includes the `cmn` CLI and daemon, `cmn-http` and, on Linux,
-the workbook worker. The [App beta](https://github.com/dhiway/commons-app/releases/tag/v0.9.51)
+[Download Node 0.9.60 beta](https://github.com/dhiway/commons-releases/releases/tag/v0.9.60).
+Both archives include the `cmn` CLI and daemon and the `cmn-http` sidecar.
+[Commons App 0.9.52](https://github.com/dhiway/commons-app/releases/tag/v0.9.52)
 is a separate download.
 
-**Upgrading from 0.9.57?** Keep your data directory. Wait for the signed
-[beta manifest](beta/manifest.json) to list 0.9.58 at sequence 9 before
-running `cmn update check`. Exit code 10 means an update is available.
-For a managed installation, preview it with `cmn update apply --dry-run`.
-Review the plan, then run `cmn update apply` to upgrade the CLI, daemon and
-sidecar together.
+**Ubuntu 24.04 on x86-64** uses glibc starting with this beta. The archive
+includes the workbook worker and the native reader runtime with DuckDB's
+Excel and SQLite extensions. Keep those directories with the binaries.
+You can import files without downloading extensions.
 
-For versions before 0.9.57, keep the earlier installation and data intact.
-Start fresh with a new data directory. The old `cmns` updater cannot read
-schema 2. The steps below assume a user account without an existing Commons
-installation or service.
+**Moving from a Linux musl installation?** The old updater cannot select the
+GNU archive. Preserve the existing installation and data. Start with the new
+archive in a separate clean account and a fresh data directory. Do not run
+both services on the same ports.
+
+**Upgrading a managed Apple silicon installation from 0.9.59?** Wait for
+[the signed beta manifest](beta/manifest.json) to list 0.9.60 at sequence 11.
+Run `cmn update check`. Exit code 10 means an update is available. Preview
+the plan with `cmn update apply --dry-run` and review it before running
+`cmn update apply`.
+
+For a fresh installation, use an account without a Commons installation
+or service. Keep any earlier data intact. Versions before 0.9.57 used the
+retired `cmns` updater, which cannot read schema 2.
 
 Download `SHA256SUMS` and one archive into an empty directory. From that
 directory, run the two lines for your platform.
@@ -49,19 +57,19 @@ directory, run the two lines for your platform.
 **Apple silicon on macOS 26 or later**
 
 ```sh
-archive=commons-node-0.9.58-aarch64-apple-darwin
+archive=commons-node-0.9.60-aarch64-apple-darwin
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-**x86-64 Linux**
+**Ubuntu 24.04 on x86-64**
 
 ```sh
-archive=commons-node-0.9.58-x86_64-unknown-linux-musl
+archive=commons-node-0.9.60-x86_64-unknown-linux-gnu
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
 Continue only if the selected archive prints `OK`. Extract it and check that
-both programs report `0.9.58` and commit `1a59ea6bf5965fe9b9b553131052bde1238ddf09`.
+both programs report `0.9.60` and commit `a358a058d91ecd9220647e3e6d6cd82d6097a1b7`.
 
 ```sh
 tar -xzf "$archive.tar.gz"
@@ -86,7 +94,7 @@ you own, use `chmod g-w "$HOME/.local" "$HOME/.local/bin"` if needed.
 The checksum above checks integrity against the release files.
 `cmn node install` fetches and verifies the signed beta manifest before
 installing the managed distribution. Check [the beta manifest](beta/manifest.json)
-first. Once it lists 0.9.58 at sequence 9, run these commands. Follow the
+first. Once it lists 0.9.60 at sequence 11, run these commands. Follow the
 setup prompts and restart the node to admit the sidecar's key.
 
 ```sh
@@ -122,8 +130,8 @@ directory. See [the manifest contract](docs/manifest.md).
   held on a hardware token.
 - `dev` and `beta` may be signed by CI, in a protected environment that holds
   the key.
-- Nothing is ever signed on a build machine. The builders produce archives and
-  `SHA256SUMS`; the signer checks them and signs the manifest that lists them.
+- The Mac release process signs and notarizes the binaries separately.
+  The channel signer checks the finished archives and signs the manifest.
 - Each channel has two key slots, the key in use and the next one, so a key can
   be rotated or replaced without stranding clients.
 
@@ -131,14 +139,14 @@ The exact commands are in [docs/signing.md](docs/signing.md).
 
 ## Verifying a manifest
 
-For the 0.9.58 beta, run this from the repository root after the signed
-sequence 9 manifest lands. Put the downloaded archives in `~/Downloads/commons`.
+For the 0.9.60 beta, run this from the repository root after the signed
+sequence 11 manifest lands. Put the downloaded archives in `~/Downloads/commons`.
 If you have already accepted a higher sequence, use that number instead.
 
 ```sh
 cargo run --release -p commons-release-verify -- \
   --manifest beta/manifest.json --key keys/beta-1.pub --channel beta \
-  --last-sequence 9 --assets ~/Downloads/commons
+  --last-sequence 11 --assets ~/Downloads/commons
 ```
 
 It exits 0 when every check passes, 20 when one fails (stderr names it:
@@ -152,7 +160,7 @@ directory holds none of them).
 
 `cmn` fetches the channel manifest and detached signature, verifies them with the public keys compiled into the client, refuses expired or rolled-back manifests, then checks each asset's size and SHA-256 before installation. The beta reference key is [keys/beta-1.pub](keys/beta-1.pub). A failed verification exits 20 and changes nothing. The current beta has no spare public key slot; replacing its key requires a new client installed by hand.
 
-macOS archives require Developer ID signatures and Apple notarization before publication. Bare binaries carry no stapled ticket; Gatekeeper checks with Apple online when a browser-downloaded binary first runs. Linux archives are static. Homebrew and other package managers are not available yet.
+macOS archives require Developer ID signatures and Apple notarization before publication. Bare binaries carry no stapled ticket; Gatekeeper checks with Apple online when a browser-downloaded binary first runs. The Linux beta requires Ubuntu 24.04 on x86-64 and uses the system glibc. Homebrew and other package managers are not available yet.
 
 For problems, open an issue here with the command, its complete output, `cmn --version` and your platform.
 
