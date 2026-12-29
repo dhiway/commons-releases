@@ -242,7 +242,7 @@ class NodeArchiveChecks(unittest.TestCase):
             self.qualify()
         lines = output.getvalue().splitlines()
         self.assertEqual(len(lines), 2, lines)
-        self.assertTrue(lines[0].startswith("NOT RUN on this host: stripping, static linkage and "
+        self.assertTrue(lines[0].startswith("NOT RUN on this host: stripping, linkage and "
                                             "--version"), lines)
         self.assertTrue(lines[1].startswith("qualified without the run checks: "), lines)
         self.assertFalse(any(line.startswith("qualified:") for line in lines), lines)
@@ -302,6 +302,77 @@ class NodeArchiveChecks(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, refusal):
                             self.qualify()
+
+    def test_ubuntu_reader_binds_manifest_and_files_to_exported_sdk(self):
+        self.use(node.GNU)
+        fixture = self.out / "src" / node.SDK / "tests/fixtures/readers/extensions"
+        fixture.mkdir(parents=True)
+        release = self.out / "target" / node.GNU / "release"
+        artifacts = []
+        for name in node.EXTENSIONS:
+            path = release / name
+            path.write_bytes(name.encode())
+            artifacts.append(dict(uncompressed_path="linux_amd64/" + name,
+                                  uncompressed_sha256=node.digest(path),
+                                  uncompressed_bytes=path.stat().st_size))
+        pinned = dict(schema="commons.native-reader-artifacts.pinned.v1", artifacts=artifacts)
+        (fixture / "manifest.json").write_text(json.dumps({**pinned, "artifacts": artifacts[::-1]}))
+        (release / "SDK-artifacts.json").write_text(json.dumps(pinned))
+        (release / "LICENSES.txt").write_text("fixture")
+        shutil.copyfile(release / "LICENSES.txt", fixture / "LICENSES.txt")
+        members = self.members()[:-1] + [(f"{node.READER}/{name}", release / name,
+                                          0o555 if name == "commons-reader" else 0o444)
+                                         for name in ("commons-reader", *node.RESOURCES)]
+        files = {path.name: dict(sha256=node.digest(path), bytes=path.stat().st_size,
+                                 mode=f"{mode:04o}") for _, path, mode in members[3:]}
+        manifest = dict(schema="commons.sidecar.native-reader-package.v1", platform="linux_amd64",
+                        engine="v2.0.1", nodeSourceHead=COMMIT, sdkRevision=COMMIT,
+                        sdkSource=node.SDK, files=files, pinnedArtifacts=pinned)
+        record = release / "manifest.json"
+        members.append((f"{node.READER}/manifest.json", record, 0o444))
+
+        def check(entries=members, **options):
+            record.write_text(json.dumps(manifest))
+            self.pack(members=entries, **options)
+            with patch.object(node.platform, "system", return_value="TEST"), \
+                    patch("sys.stdout", io.StringIO()):
+                self.qualify()
+
+        check()
+        with self.assertRaisesRegex(ValueError, "unexpected archive members"):
+            check(members[:-1])
+        with self.assertRaisesRegex(ValueError, "mode"):
+            check(mode=members[-2][0])
+        with patch.dict(manifest, sdkRevision="0" * 40), self.assertRaisesRegex(ValueError, "source"):
+            check()
+        with self.assertRaisesRegex(ValueError, "not a regular"):
+            check(link=members[-2][0])
+        name = node.EXTENSIONS[0]
+        changed = release / name
+        changed.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "reader inventory"):
+            check()
+        files[name].update(sha256=node.digest(changed), bytes=changed.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "differs from SDK pin"):
+            check()
+
+    def test_ubuntu_linkage_requires_system_loader_and_only_host_libraries(self):
+        loader = "[Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]"
+        needed = "(NEEDED) Shared library: [libc.so.6]"
+        node.check_gnu_linkage(loader, needed + "\n(NEEDED) Shared library: [libstdc++.so.6]")
+        dependency = "(NEEDED) Shared library: [ld-linux-x86-64.so.2]"
+        linked = needed + "\n" + dependency
+        node.check_gnu_linkage(loader, linked)
+        for program, dynamic in [("", needed), (loader + loader, needed),
+                                 (loader, dependency), (loader, linked + "\n" + dependency),
+                                 (loader, linked.replace("ld-linux", "/tmp/ld-linux")),
+                                 (loader, linked.replace("x86-64.so.2", "aarch64.so.1")),
+                                 (loader.replace("lib64", "tmp"), needed),
+                                 (loader, ""), (loader, needed + "\n(NEEDED) [libduckdb.so]"),
+                                 (loader, needed + "\n(RPATH) [/tmp]"),
+                                 (loader, needed + "\n(RUNPATH) [/tmp]")]:
+            with self.subTest(program=program, dynamic=dynamic), self.assertRaises(ValueError):
+                node.check_gnu_linkage(program, dynamic)
 
     def test_builder_manifest_checks_original_binaries_even_after_repack(self):
         self.use("x86_64-unknown-linux-musl")
@@ -446,16 +517,23 @@ case "$1" in
     if [ -f cmn-http/SOURCE_COMMIT ]; then name=cmn-http; v=$(cat VERSION); else name=commons-node-cli; v=$(cat VERSION); fi
     printf '{"packages": [{"name": "%s", "version": "%s"}]}\n' "$name" "$v" ;;
   build)
-    t='' p=''
+    t='' p='' reader='' feature=''
     while [ $# -gt 0 ]; do
-      case "$1" in --target) t=$2 ;; -p) p=$2 ;; esac
+      case "$1" in
+        --target) t=$2 ;;
+        -p) p=$2 ;;
+        --bin) [ "$2" != commons-reader ] || reader=commons-reader ;;
+        --features) feature=$2 ;;
+      esac
       shift
     done
     out="$CARGO_TARGET_DIR/$t/release"
     mkdir -p "$out" "$CARGO_TARGET_DIR/fixture-$p"
     case "$p" in
       commons-node-cli) crate=crates/cli bins=cmn ;;
-      cmn-http) crate=cmn-http bins="cmn-http commons-workbook-worker" ;;
+      cmn-http)
+        crate=cmn-http bins="cmn-http commons-workbook-worker $reader"
+        if [ -n "$reader" ]; then [ "$feature" = native-readers ] || exit 2; fi ;;
       *) echo "stand-in cargo: unexpected package $p" >&2; exit 2 ;;
     esac
     commit=$(git -C "$crate" rev-parse HEAD 2>/dev/null || tr -d '[:space:]' < "$crate/SOURCE_COMMIT")
@@ -530,7 +608,7 @@ class BuildNodeScript(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.src), "rev-parse", "HEAD"], check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def build(self, out=None, tools=None, **extra):
+    def build(self, out=None, tools=None, target=HOST, **extra):
         # On Linux the script wants musl-gcc, a C++ compiler for musl and that
         # toolchain's linker unless they are named; the host's stand in.
         toolchain = {f"{v}_{t}_unknown_linux_musl": c for t in ("x86_64", "aarch64")
@@ -546,7 +624,8 @@ class BuildNodeScript(unittest.TestCase):
             else "")
         environment = {key: value for key, value in environment.items() if value is not None}
         return subprocess.run(["bash", str(SCRIPTS / "build-node.sh"), "--src", str(self.src),
-                               "--commit", "HEAD", "--out", str(out or self.root / "dist/out")],
+                               "--commit", "HEAD", *(["--target", target] if target else []),
+                               "--out", str(out or self.root / "dist/out")],
                               env=environment, capture_output=True, text=True)
 
     def test_builds_an_archive_the_check_qualifies(self):
@@ -622,6 +701,33 @@ class BuildNodeScript(unittest.TestCase):
                               result.stderr)
                 self.assertFalse((out / "target").exists())
 
+    def test_ubuntu_default_build_stages_the_complete_read_only_reader(self):
+        self.source()
+        packager = self.src / "scripts/package-native-readers.sh"
+        packager.parent.mkdir()
+        packager.write_text("""set -eu
+test "$1" = --with-sqlite
+mkdir "$3"
+cp "$2" "$3/commons-reader"
+for f in LICENSES.txt SDK-artifacts.json excel.duckdb_extension sqlite_scanner.duckdb_extension manifest.json; do
+    echo "$f" > "$3/$f"
+done
+""")
+        git(self.src, "add", "scripts/package-native-readers.sh")
+        git(self.src, "commit", "-qm", "stage fixture reader")
+        fake = self.root / "ubuntu"
+        fake.mkdir()
+        (fake / "uname").write_text('#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n')
+        (fake / "uname").chmod(0o755)
+        out = self.root / "ubuntu-out"
+        result = self.build(out=out, tools=[fake], target=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        stem = f"commons-node-{VERSION}-{node.GNU}"
+        with tarfile.open(out / f"{stem}.tar.gz") as archive:
+            self.assertEqual(archive.getnames(), node.expected_members(stem, node.GNU))
+            self.assertEqual([entry.mode for entry in archive.getmembers()[-6:]],
+                             [0o555] + [0o444] * 5)
+
     def test_a_linux_node_build_refuses_without_a_cxx_toolchain(self):
         # A stand-in uname makes this host a Linux one; the refusal comes
         # before cargo builds anything.
@@ -641,7 +747,8 @@ class BuildNodeScript(unittest.TestCase):
         for n, (environment, says) in enumerate(cases):
             with self.subTest(says=says):
                 out = self.root / f"linux-out{n}"
-                result = self.build(out=out, tools=[fake], **environment)
+                result = self.build(out=out, tools=[fake], target="x86_64-unknown-linux-musl",
+                                    **environment)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(says, result.stderr)
                 self.assertFalse((out / "target").exists(), result.stdout + result.stderr)

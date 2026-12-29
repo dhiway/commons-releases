@@ -27,7 +27,9 @@
 #   commons-node-<version>-<target>/commons-workbook-runtime/commons-workbook-worker
 #                                     (x86_64-unknown-linux-* only)
 #
-# All are regular files: BUILD-INFO.json 0644, the binaries 0755; no
+#   commons-node-<version>-<target>/commons-reader-runtime/ (GNU x86-64 only)
+#     commons-reader 0555, pinned extensions and their metadata 0444
+# All are regular files: BUILD-INFO.json 0644, other binaries 0755; no
 # directory or link entry. The worker is built on every target, because the
 # sidecar's default feature names it, but it is a real worker only on
 # x86-64 Linux (elsewhere its main exits 1), so only that archive carries it,
@@ -78,7 +80,11 @@ echo "build-node: node $VERSION at $SHA, $PROFILE_LINE, $RUSTC_V"
 for t in "${TARGETS[@]}"; do
   release_cc "$t" cxx
   release_build "$OUT/cargo-$t.log" . -p commons-node-cli --bin cmn --target "$t"
-  release_build "$OUT/cargo-sidecar-$t.log" sidecar -p cmn-http --bin cmn-http --bin commons-workbook-worker --target "$t"
+  sidecar=(-p cmn-http --bin cmn-http --bin commons-workbook-worker --target "$t")
+  if [ "$t" = x86_64-unknown-linux-gnu ]; then
+    sidecar+=(--bin commons-reader --features native-readers)
+  fi
+  release_build "$OUT/cargo-sidecar-$t.log" sidecar "${sidecar[@]}"
   REL="$OUT/target/$t/release"
   MEMBERS=(cmn "$REL/cmn" 0755 cmn-http "$REL/cmn-http" 0755)
   case "$t" in
@@ -88,7 +94,16 @@ for t in "${TARGETS[@]}"; do
   for ((i = 0; i < ${#MEMBERS[@]}; i += 3)); do
     release_check_binary "${MEMBERS[i+1]}" "$t ${MEMBERS[i]}"
   done
-  if [ "$t" = "$DEFAULT" ]; then
+  if [ "$t" = x86_64-unknown-linux-gnu ]; then
+    release_check_binary "$REL/commons-reader" "$t commons-reader"
+    reader="$OUT/commons-reader-runtime"
+    bash scripts/package-native-readers.sh --with-sqlite "$REL/commons-reader" "$reader"
+    MEMBERS+=(commons-reader-runtime/commons-reader "$reader/commons-reader" 0555)
+    for file in LICENSES.txt SDK-artifacts.json excel.duckdb_extension sqlite_scanner.duckdb_extension manifest.json; do
+      MEMBERS+=("commons-reader-runtime/$file" "$reader/$file" 0444)
+    done
+  fi
+  if [ "$t" = "$DEFAULT" ] || { [ "$HOST_FAMILY" = linux ] && [ "$t" = "$(uname -m)-unknown-linux-musl" ]; }; then
     # Each binary must report the version the archive is named for and the
     # commit it was built from.
     "$REL/cmn" version --json | python3 -c '
