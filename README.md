@@ -8,6 +8,17 @@ installed independently.
 `cmn update` uses the verifier in this repository to authenticate a channel's
 manifest before downloading an asset. The verifier itself works offline.
 
+## Commons App for Windows
+
+[Download the Windows x64 ZIP](https://github.com/dhiway/commons-releases/releases/download/app-v0.9.52-windows/Commons-0.9.52-windows-x64.zip)
+· [SHA-256 checksum](https://github.com/dhiway/commons-releases/releases/download/app-v0.9.52-windows/Commons-0.9.52-windows-x64.zip.sha256)
+· [Setup and limitations](docs/windows-app.md)
+
+**App 0.9.52 is an unsigned technical beta.** Windows may warn or block
+launch. Keep security settings enabled and use a separate test account.
+The ZIP includes no installer or Excel import. The Node commands below do
+not install or update the App.
+
 ## Layout
 
 | Path | What it is |
